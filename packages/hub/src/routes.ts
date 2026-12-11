@@ -175,7 +175,7 @@ export function registerRoutes(
   });
 
   // ------------------------------------------------------- session middleware
-  server.addHook("preHandler", async (request) => {
+  server.addHook("preHandler", async (request, reply) => {
     const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
     if (!cookieValue) return;
     const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
@@ -195,6 +195,16 @@ export function registerRoutes(
       return;
     }
     sessionStore.touch(signed.value);
+    // Renew the idle cookie on each valid request so active operators stay
+    // signed in (absolute 12 h limit still enforced server-side).
+    reply.setCookie(SESSION_COOKIE, signed.value, {
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+      signed: true,
+      maxAge: Math.floor(SESSION_IDLE_MS / 1000),
+    });
     request.operator = {
       id: operator.id,
       email: operator.email,
