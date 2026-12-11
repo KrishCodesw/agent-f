@@ -279,13 +279,24 @@ export function registerRoutes(
     async (request, reply) => {
       const { id } = request.params;
       const { name, disabled } = request.body;
+      const patchSchema = z.object({
+        name: z.string().min(1).optional(),
+        disabled: z.boolean().optional(),
+      });
+      let parsed: z.infer<typeof patchSchema>;
+      try {
+        parsed = patchSchema.parse({ name, disabled });
+      } catch {
+        reply.code(400).send(problem("invalid_request", "name must be non-empty and disabled must be boolean", 400));
+        return;
+      }
       const sets: string[] = [];
       const values: unknown[] = [];
-      if (name !== undefined) {
-        sets.push(`name = $${values.push(name)}`);
+      if (parsed.name !== undefined) {
+        sets.push(`name = $${values.push(parsed.name)}`);
       }
-      if (disabled !== undefined) {
-        sets.push(`disabled_at = $${values.push(disabled ? new Date() : null)}`);
+      if (parsed.disabled !== undefined) {
+        sets.push(`disabled_at = $${values.push(parsed.disabled ? new Date() : null)}`);
       }
       if (sets.length === 0) {
         reply.code(400).send(problem("invalid_request", "Nothing to update", 400));
