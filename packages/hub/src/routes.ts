@@ -94,7 +94,7 @@ export function registerRoutes(
         await auditLog(pool, "operator", "login_failed", email, {
           reason: "disabled",
           operator_id: operator.id,
-        });
+        }, operator.id);
         reply.code(403).send(problem("disabled", "Operator is disabled", 403));
         return;
       }
@@ -111,7 +111,7 @@ export function registerRoutes(
         await auditLog(pool, "operator", "login_failed", email, {
           reason: "wrong_password",
           operator_id: operator.id,
-        });
+        }, operator.id);
         reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
         return;
       }
@@ -129,7 +129,7 @@ export function registerRoutes(
         await auditLog(pool, "operator", "login_failed", email, {
           reason: "wrong_totp",
           operator_id: operator.id,
-        });
+        }, operator.id);
         reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
         return;
       }
@@ -259,6 +259,7 @@ export function registerRoutes(
         await auditLog(pool, "operator", "agent_create", result.rows[0].id, {
           name: parsed.name,
           kind: parsed.kind,
+          operator_id: request.operator!.id,
         });
         reply.send(result.rows[0]);
       } catch (err: unknown) {
@@ -299,7 +300,11 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Agent not found", 404));
         return;
       }
-      await auditLog(pool, "operator", "agent_update", id, { name, disabled });
+      await auditLog(pool, "operator", "agent_update", id, {
+        name,
+        disabled,
+        operator_id: request.operator!.id,
+      });
       reply.send(result.rows[0]);
     },
   );
@@ -314,7 +319,9 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Agent not found", 404));
         return;
       }
-      await auditLog(pool, "operator", "agent_delete", id, {});
+      await auditLog(pool, "operator", "agent_delete", id, {
+        operator_id: request.operator!.id,
+      });
       reply.send({ ok: true });
     },
   );
@@ -347,6 +354,7 @@ export function registerRoutes(
       await auditLog(pool, "operator", "credential_create", result.rows[0].id, {
         agent_id: agentId,
         kind: parsed.kind,
+        operator_id: request.operator!.id,
       });
       reply.send({ id: result.rows[0].id, token }); // token shown once
     },
@@ -365,7 +373,9 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Credential not found or already revoked", 404));
         return;
       }
-      await auditLog(pool, "operator", "credential_revoke", id, {});
+      await auditLog(pool, "operator", "credential_revoke", id, {
+        operator_id: request.operator!.id,
+      });
       reply.send({ ok: true });
     },
   );
