@@ -97,27 +97,27 @@ export interface SessionRecord {
 }
 
 export class SessionStore {
-  private sessions = new Map<Buffer, SessionRecord>();
+  private sessions = new Map<string, SessionRecord>();
 
-  create(sessionId: string, operatorId: string, csrfToken: string): SessionRecord {
-    const hash = hashSessionId(sessionId);
+  create(sessionId: string, operatorId: string, csrfToken: string): string {
+    const key = hashSessionId(sessionId).toString("hex");
     const now = Date.now();
     const record: SessionRecord = { operatorId, csrfToken, createdAt: now, lastActivityAt: now };
-    this.sessions.set(hash, record);
-    return record;
+    this.sessions.set(key, record);
+    return key;
   }
 
-  get(sessionId: string): SessionRecord | undefined {
-    return this.sessions.get(hashSessionId(sessionId));
+  get(sessionHash: string): SessionRecord | undefined {
+    return this.sessions.get(sessionHash);
   }
 
-  touch(sessionId: string): void {
-    const record = this.sessions.get(hashSessionId(sessionId));
+  touch(sessionHash: string): void {
+    const record = this.sessions.get(sessionHash);
     if (record) record.lastActivityAt = Date.now();
   }
 
-  delete(sessionId: string): void {
-    this.sessions.delete(hashSessionId(sessionId));
+  delete(sessionHash: string): void {
+    this.sessions.delete(sessionHash);
   }
 
   isExpired(record: SessionRecord, now: number = Date.now()): boolean {

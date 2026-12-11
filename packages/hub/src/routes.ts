@@ -7,7 +7,6 @@ import {
   verifyTotp,
   decryptTotpSecret,
   makeSessionId,
-  hashSessionId,
   makeCsrfToken,
   SESSION_COOKIE,
   SESSION_IDLE_MS,
@@ -116,7 +115,7 @@ export function registerRoutes(
 
       let totpOk = false;
       try {
-        const secret = await decryptTotpSecret(Buffer.from(operator.totp_secret_enc, "hex"));
+        const secret = await decryptTotpSecret(operator.totp_secret_enc);
         totpOk = verifyTotp(code, secret);
       } catch {
         totpOk = false;
@@ -136,8 +135,7 @@ export function registerRoutes(
 
       const sessionId = makeSessionId();
       const csrfToken = makeCsrfToken();
-      sessionStore.create(sessionId, operator.id, csrfToken);
-      const sessionHash = hashSessionId(sessionId).toString("hex");
+      const sessionHash = sessionStore.create(sessionId, operator.id, csrfToken);
 
       reply.setCookie(SESSION_COOKIE, sessionHash, {
         path: "/",
@@ -156,9 +154,13 @@ export function registerRoutes(
   );
 
   server.post("/auth/logout", async (request, reply) => {
-    const cookies = (request as unknown as { signedCookies?: Record<string, string> }).signedCookies;
-    const sessionId = cookies?.[SESSION_COOKIE];
-    if (sessionId) sessionStore.delete(sessionId);
+    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
+    if (cookieValue) {
+      const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
+      if (signed && signed.valid && typeof signed.value === "string") {
+        sessionStore.delete(signed.value);
+      }
+    }
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
     reply.send({ ok: true });
   });
@@ -174,12 +176,13 @@ export function registerRoutes(
 
   // ------------------------------------------------------- session middleware
   server.addHook("preHandler", async (request) => {
-    const cookies = (request as unknown as { signedCookies?: Record<string, string> }).signedCookies;
-    const sessionId = cookies?.[SESSION_COOKIE];
-    if (!sessionId) return;
-    const record = sessionStore.get(sessionId);
+    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
+    if (!cookieValue) return;
+    const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
+    if (!signed || !signed.valid || typeof signed.value !== "string") return;
+    const record = sessionStore.get(signed.value);
     if (!record || sessionStore.isExpired(record)) {
-      sessionStore.delete(sessionId);
+      sessionStore.delete(signed.value);
       return;
     }
     const result = await pool.query(
@@ -188,10 +191,10 @@ export function registerRoutes(
     );
     const operator = result.rows[0];
     if (!operator) {
-      sessionStore.delete(sessionId);
+      sessionStore.delete(signed.value);
       return;
     }
-    sessionStore.touch(sessionId);
+    sessionStore.touch(signed.value);
     request.operator = {
       id: operator.id,
       email: operator.email,

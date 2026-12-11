@@ -6,8 +6,8 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | Task | Name | Status |
 |---|---|---|
 | S0 | Spike: verify SDK calls | done |
-| M0 | Foundation | in progress |
-| M1 | Contracts and auth | todo |
+| M0 | Foundation | done |
+| M1 | Contracts and auth | done |
 | M2 | Event pipeline | todo |
 | M3 | Commands and tasks | todo |
 | M4 | Dashboard | todo |
@@ -19,10 +19,10 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
-M0
+M1
 
 ## Checkpoint
-M0 foundation is implemented; `scripts/verify` passes, but PostgreSQL integration was skipped without `TEST_DATABASE_URL`.
+M1 contracts and auth implemented; `scripts/verify` passes against real Postgres (auth integration tests: happy paths, 401/403 access matrix, lockout, CSRF failure, token shown once, revoked credential rejected; contract fixtures validate/fail as expected).
 
 ## Decisions
 - Docker is deferred. Local PostgreSQL is used (DATABASE_URL and TEST_DATABASE_URL in .env, see docs/LOCAL.md). Compose and Docker files stay unchanged until M10.
