@@ -20,6 +20,54 @@ function prompt(question: string): Promise<string> {
   });
 }
 
+function promptPassword(question: string): Promise<string> {
+  return new Promise((resolve) => {
+    const stdin = process.stdin;
+    const isTty = process.stdout.isTTY;
+    if (!isTty) {
+      // Piped input: fall back to plain readline.
+      resolve(prompt(question));
+      return;
+    }
+    process.stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    let password = "";
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === "\r" || char === "\n") {
+          process.stdout.write("\n");
+          stdin.removeListener("data", onData);
+          stdin.setRawMode(false);
+          stdin.pause();
+          resolve(password);
+          return;
+        }
+        if (char === "\u0003") {
+          // Ctrl+C
+          process.stdout.write("\n");
+          stdin.removeListener("data", onData);
+          stdin.setRawMode(false);
+          stdin.pause();
+          resolve("");
+          return;
+        }
+        if (char === "\b" || char === "\u007f") {
+          if (password.length > 0) {
+            password = password.slice(0, -1);
+            process.stdout.write("\b \b");
+          }
+        } else if (char >= " " && char <= "~") {
+          password += char;
+          process.stdout.write("*");
+        }
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
 export async function createAdmin(email: string): Promise<void> {
   const config = parseConfig(process.env);
   const pool = new Pool({
@@ -27,7 +75,7 @@ export async function createAdmin(email: string): Promise<void> {
     connectionTimeoutMillis: 1000,
   });
   try {
-    const password = await prompt("Password: ");
+    const password = await promptPassword("Password: ");
     if (!password) throw new Error("Password is required");
     const passwordHash = await hashPassword(password);
     const totpSecret = makeTotpSecret();

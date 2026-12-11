@@ -3,6 +3,7 @@ import { Pool } from "pg";
 import { createHub } from "../src/server.js";
 import { parseConfig } from "../src/config.js";
 import { hashPassword, makeTotpSecret, encryptTotpSecret, SESSION_COOKIE } from "../src/auth.js";
+import { verifyCredential } from "../src/routes.js";
 import type { AddressInfo } from "node:net";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -213,6 +214,35 @@ describe("auth integration", () => {
         },
       });
       expect(res.status).toBe(200);
+    });
+
+    it("credential token works before revocation and fails afterward (admin)", async () => {
+      if (!pool) errorMissing();
+      const create = await globalThis.fetch(`${base}/v1/agents/${agentId}/credentials`, {
+        method: "POST",
+        headers: {
+          Cookie: cookies,
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ kind: "connector" }),
+      });
+      expect(create.status).toBe(200);
+      const created = await create.json() as { id: string; token: string };
+      const before = await verifyCredential(pool, created.token);
+      expect(before).toMatchObject({ agentId, kind: "connector" });
+      const row = await pool.query("SELECT token_hash FROM credentials WHERE id = $1", [created.id]);
+      expect(row.rows[0].token_hash).not.toBe(created.token);
+      const revoked = await globalThis.fetch(`${base}/v1/credentials/${created.id}`, {
+        method: "DELETE",
+        headers: {
+          Cookie: cookies,
+          "X-CSRF-Token": csrfToken,
+        },
+      });
+      expect(revoked.status).toBe(200);
+      const after = await verifyCredential(pool, created.token);
+      expect(after).toBeNull();
     });
 
     it("viewer cannot POST /agents (403)", async () => {

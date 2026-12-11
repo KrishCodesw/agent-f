@@ -44,7 +44,7 @@ export function totpSetupUri(email: string, secret: string): string {
 }
 
 export function verifyTotp(token: string, secret: string): boolean {
-  return verifySync({ token, secret }).valid === true;
+  return verifySync({ token, secret, epochTolerance: 1 }).valid === true;
 }
 
 function encKeyBuffer(): Promise<Buffer> {
