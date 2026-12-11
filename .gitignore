@@ -9,3 +9,5 @@ agents.d/*.token
 compose.override.yaml
 workspaces/
 .DS_Store
+.env.*
+!.env.example
