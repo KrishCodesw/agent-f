@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+.env
+*.token
+agents.d/*.token
+*.outbox.jsonl
+compose.override.yaml
+workspaces/
+.DS_Store

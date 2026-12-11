@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Print one spec section or one chapter.
+#   scripts/spec 14.5   one section
+#   scripts/spec 10     one chapter
+set -euo pipefail
+cd "$(dirname "$0")/.."
+id="${1:?usage: scripts/spec <chapter>[.<section>]}"
+ch="${id%%.*}"
+file="$(ls docs/spec/"$(printf '%02d' "$((10#$ch))")"-*.md 2>/dev/null | head -n1 || true)"
+[[ -n "$file" ]] || { echo "No chapter $ch. See docs/spec/00-index.md"; exit 1; }
+if [[ "$id" == *.* ]]; then
+  awk -v id="$id" '
+    BEGIN { re = id; gsub(/\./, "\\.", re) }
+    $0 ~ "^### " re " " { p = 1; print; next }
+    p && /^##+ / { exit }
+    p { print }
+  ' "$file"
+else
+  cat "$file"
+fi
