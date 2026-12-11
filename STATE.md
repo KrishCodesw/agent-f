@@ -25,7 +25,8 @@ none
 none
 
 ## Spec deviations
-none
+- OpenCode adapter (spec 10.3): spec says the client sends the server password in the `Authorization` header and the authenticated flow (create session, send prompt, subscribe to events, abort, answer permission request) works. In testing against `opencode serve` 2.4.4, the server returned HTTP 401 `UnauthorizedError` for every `Authorization` format tried with the printed/set server password, so authenticated calls could not be exercised.
+  - Exact spec text change: item 3 ("The client sends the server password in the `Authorization` header.") and item 6 (permission response call) need to be clarified to state that authentication must be confirmed against the running `opencode` CLI version; the password-in-header flow alone is not sufficient as written.
 
 ## Blocked
 none
