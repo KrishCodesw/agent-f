@@ -1,0 +1,17 @@
+{
+  "name": "agent-hub-spike",
+  "version": "0.0.0",
+  "private": true,
+  "description": "S0 spike: verify the external SDK calls in the spec are real.",
+  "type": "module",
+  "scripts": {
+    "claude-sdk": "node spikes/claude-sdk.mjs",
+    "opencode-sdk": "node spikes/opencode-sdk.mjs",
+    "mcp": "node spikes/mcp.mjs"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.24.0",
+    "@opencode-ai/sdk": "^0.13.0",
+    "@modelcontextprotocol/sdk": "^1.12.0"
+  }
+}
