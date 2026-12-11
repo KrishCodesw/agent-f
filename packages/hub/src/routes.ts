@@ -14,6 +14,7 @@ import {
   SessionStore,
   LockoutStore,
 } from "./auth.js";
+import { auditLog } from "./audit.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -84,10 +85,15 @@ export function registerRoutes(
       const operator = result.rows[0];
       if (!operator) {
         lockoutStore.recordFailure(email);
+        await auditLog(pool, "system", "login_failed", email, { reason: "unknown_operator" });
         reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
         return;
       }
       if (operator.disabled_at) {
+        await auditLog(pool, "operator", "login_failed", email, {
+          reason: "disabled",
+          operator_id: operator.id,
+        });
         reply.code(403).send(problem("disabled", "Operator is disabled", 403));
         return;
       }
@@ -100,6 +106,10 @@ export function registerRoutes(
       }
       if (!passwordOk) {
         lockoutStore.recordFailure(email);
+        await auditLog(pool, "operator", "login_failed", email, {
+          reason: "wrong_password",
+          operator_id: operator.id,
+        });
         reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
         return;
       }
@@ -113,11 +123,16 @@ export function registerRoutes(
       }
       if (!totpOk) {
         lockoutStore.recordFailure(email);
+        await auditLog(pool, "operator", "login_failed", email, {
+          reason: "wrong_totp",
+          operator_id: operator.id,
+        });
         reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
         return;
       }
 
       lockoutStore.clear(email);
+      await auditLog(pool, "operator", "login", operator.email, {}, operator.id);
 
       const sessionId = makeSessionId();
       const csrfToken = makeCsrfToken();
@@ -223,6 +238,10 @@ export function registerRoutes(
            VALUES ($1,$2,$3,$4,$5) RETURNING id, name, kind, state`,
           [parsed.name, parsed.kind, parsed.lane, parsed.host_label, parsed.workspace_path ?? null],
         );
+        await auditLog(pool, "operator", "agent_create", result.rows[0].id, {
+          name: parsed.name,
+          kind: parsed.kind,
+        });
         reply.send(result.rows[0]);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -262,6 +281,7 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Agent not found", 404));
         return;
       }
+      await auditLog(pool, "operator", "agent_update", id, { name, disabled });
       reply.send(result.rows[0]);
     },
   );
@@ -276,6 +296,7 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Agent not found", 404));
         return;
       }
+      await auditLog(pool, "operator", "agent_delete", id, {});
       reply.send({ ok: true });
     },
   );
@@ -305,6 +326,10 @@ export function registerRoutes(
          RETURNING id`,
         [agentId, parsed.kind, tokenHash, expiresAt],
       );
+      await auditLog(pool, "operator", "credential_create", result.rows[0].id, {
+        agent_id: agentId,
+        kind: parsed.kind,
+      });
       reply.send({ id: result.rows[0].id, token }); // token shown once
     },
   );
@@ -322,6 +347,7 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Credential not found or already revoked", 404));
         return;
       }
+      await auditLog(pool, "operator", "credential_revoke", id, {});
       reply.send({ ok: true });
     },
   );
