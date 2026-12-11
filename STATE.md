@@ -6,7 +6,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | Task | Name | Status |
 |---|---|---|
 | S0 | Spike: verify SDK calls | done |
-| M0 | Foundation | todo |
+| M0 | Foundation | in progress |
 | M1 | Contracts and auth | todo |
 | M2 | Event pipeline | todo |
 | M3 | Commands and tasks | todo |
@@ -19,7 +19,10 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
-none
+M0
+
+## Checkpoint
+M0 foundation is implemented; `scripts/verify` passes, but PostgreSQL integration was skipped without `TEST_DATABASE_URL`.
 
 ## Decisions
 - OpenCode adapter (M7) should spawn `opencode serve` and connect via `@opencode/client` (network client), not `@opencode/sdk` in-process, matching spec 10.3's start-serve→poll-health→connect flow.
@@ -48,4 +51,4 @@ none
 - Spec 17.1 (integration): "one real OpenCode agent" → document that the OpenCode agent connects via Basic auth `opencode:${OPENCODE_PASSWORD}` to `opencode serve` on a free port 41000-41999, health checked at `/api/info`.
 
 ## Blocked
-none
+Docker/PostgreSQL and `TEST_DATABASE_URL` are unavailable here; container/database acceptance and hosted CI remain unverified.

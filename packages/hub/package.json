@@ -1,0 +1,23 @@
+{
+  "name": "@agent-hub/hub",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "corepack pnpm --dir ../.. run typecheck",
+    "lint": "corepack pnpm --dir ../.. run lint",
+    "test": "corepack pnpm --dir ../.. run test",
+    "build": "corepack pnpm --dir ../.. run build",
+    "start": "node dist/packages/hub/src/server.js",
+    "dev": "tsx watch src/server.ts"
+  },
+  "dependencies": {
+    "@agent-hub/shared": "workspace:*",
+    "fastify": "^5.4.0",
+    "node-pg-migrate": "^7.9.1",
+    "pg": "^8.16.3",
+    "prom-client": "^15.1.3",
+    "zod": "^4.0.5"
+  },
+  "devDependencies": { "tsx": "^4.20.3" }
+}

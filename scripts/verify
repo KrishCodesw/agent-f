@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run typecheck, lint and tests. Prints PASS/FAIL per check and at most 40 lines of each failure.
+# Run typecheck, lint, tests and builds. Prints PASS/FAIL with at most 40 lines per failure.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 if [[ ! -f package.json ]]; then echo "PASS nothing to check yet (no package.json)"; exit 0; fi
@@ -15,7 +15,8 @@ run() {
     rc=1
   fi
 }
-run typecheck pnpm -s -r --if-present run typecheck
-run lint pnpm -s -r --if-present run lint
-run test pnpm -s -r --if-present run test
+run typecheck corepack pnpm -s -r --workspace-concurrency=1 --if-present run typecheck
+run lint corepack pnpm -s -r --workspace-concurrency=1 --if-present run lint
+run test corepack pnpm -s -r --workspace-concurrency=1 --if-present run test
+run build corepack pnpm -s -r --workspace-concurrency=1 --if-present run build
 exit "$rc"

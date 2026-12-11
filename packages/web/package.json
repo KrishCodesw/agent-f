@@ -1,0 +1,12 @@
+{
+  "name": "@agent-hub/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "corepack pnpm --dir ../.. run typecheck",
+    "lint": "corepack pnpm --dir ../.. run lint",
+    "test": "corepack pnpm --dir ../.. run test",
+    "build": "corepack pnpm --dir ../.. run build"
+  }
+}
