@@ -9,7 +9,7 @@ The full design is in docs/spec/ (chapters of the System Design Document). It is
    Never read docs/source/. Never read all of docs/spec/.
 3. Search before you read: grep with a narrow pattern, then read only the matching lines.
 4. Run checks with `scripts/verify`. Never print more than 40 lines of command output.
-   Add `| tail -n 40` to noisy commands. Use `docker compose logs --tail 50 <service>`.
+   Add `| tail -n 40` to noisy commands. Keep log output short.
 5. Do not leave watchers or dev servers running. Stop them when the step is done.
 6. Work in small steps. After each green step run `scripts/verify`, then commit: `git commit -m "<task>: <step>"`.
 7. When the Acceptance list of the task file is met, stop. Do not start the next task.
@@ -25,7 +25,7 @@ The full design is in docs/spec/ (chapters of the System Design Document). It is
 - SQL only with parameters. Migrations are forward-only files. Never edit an applied migration.
 - Use the repository layout in spec section 14.3 and the technology in section 5.3.
   Add a dependency that the spec does not name only if a task needs it, and note it in STATE.md.
-- Tests use real services: PostgreSQL in Docker. Use real Claude Code and OpenCode only in tasks that say so.
+- Tests use real services: a local PostgreSQL (see docs/LOCAL.md). Use real Claude Code and OpenCode only in tasks that say so.
   They cost money: keep prompts tiny and set a low maxTurns.
 - Write docs and error messages in short, plain sentences (Simplified Technical English).
 
@@ -38,3 +38,11 @@ The full design is in docs/spec/ (chapters of the System Design Document). It is
 /start <task>   start or resume a task file      /verify   run all checks, small output
 /finish <task>  close a task with evidence       /checkpoint <message>   save STATE.md and commit
 /review         review the last commit
+
+## Docker is deferred
+Do not run `docker` or `docker compose`. The database is a local PostgreSQL.
+- `DATABASE_URL` and `TEST_DATABASE_URL` are in `.env`. `scripts/verify` and `scripts/dev-hub` load them.
+- Run services as local processes (`scripts/dev-hub`). Use `scripts/db` to inspect or reset the databases.
+- If a task says "compose" or "docker", skip that item, write `deferred: docker` in STATE.md, and keep going.
+  Run the same check with local processes when it makes sense. Keep `compose.yaml` and `docker/` unchanged.
+- Details: docs/LOCAL.md

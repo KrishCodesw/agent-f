@@ -1,3 +1,4 @@
+# Not used while Docker is deferred. See docs/LOCAL.md.
 name: agenthub
 
 networks:

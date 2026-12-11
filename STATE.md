@@ -25,6 +25,7 @@ M0
 M0 foundation is implemented; `scripts/verify` passes, but PostgreSQL integration was skipped without `TEST_DATABASE_URL`.
 
 ## Decisions
+- Docker is deferred. Local PostgreSQL is used (DATABASE_URL and TEST_DATABASE_URL in .env, see docs/LOCAL.md). Compose and Docker files stay unchanged until M10.
 - OpenCode adapter (M7) should spawn `opencode serve` and connect via `@opencode/client` (network client), not `@opencode/sdk` in-process, matching spec 10.3's start-serve→poll-health→connect flow.
 - Auth for OpenCode 2.x is Basic `opencode:${OPENCODE_PASSWORD}`; health endpoint is `/api/info`; interrupt uses `session.interrupt` (not `session.abort`).
 

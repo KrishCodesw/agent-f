@@ -2,6 +2,8 @@
 # Run typecheck, lint, tests and builds. Prints PASS/FAIL with at most 40 lines per failure.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# load .env (DATABASE_URL, TEST_DATABASE_URL)
+source scripts/lib/env.sh
 if [[ ! -f package.json ]]; then echo "PASS nothing to check yet (no package.json)"; exit 0; fi
 rc=0
 run() {

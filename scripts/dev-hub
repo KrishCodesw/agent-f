@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Start the hub in watch mode with the local PostgreSQL from .env.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/lib/env.sh
+: "${DATABASE_URL:?DATABASE_URL is not set. Run use-local-postgres.sh first.}"
+export NODE_ENV=development
+exec corepack pnpm --filter @agent-hub/hub dev

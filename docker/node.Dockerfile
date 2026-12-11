@@ -1,3 +1,4 @@
+# Not used while Docker is deferred. See docs/LOCAL.md.
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable

@@ -44,7 +44,7 @@ Agents connect through one of three lanes. Each lane is a separate path from the
 - Never log or store a secret (tokens, passwords, API keys). Never commit `.env`.
 - SQL only with parameters. Migrations are forward-only files. Never edit an applied migration.
 - Add a dependency that the spec does not name only if a task needs it, and note it in `STATE.md`.
-- Tests use real services: PostgreSQL in Docker. Use real Claude Code and OpenCode only in tasks that say so. They cost money: keep prompts tiny and set a low `maxTurns`.
+- Tests use real services: a local PostgreSQL (see docs/LOCAL.md). Use real Claude Code and OpenCode only in tasks that say so. They cost money: keep prompts tiny and set a low `maxTurns`.
 - Write docs and error messages in short, plain sentences (ASD-STE100 Simplified Technical English).
 
 ## Commands
