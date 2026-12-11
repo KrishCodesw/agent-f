@@ -72,7 +72,8 @@ export function registerRoutes(
         return;
       }
 
-      if (lockoutStore.isLocked(email)) {
+      const clientIp = request.ip;
+      if (lockoutStore.isLocked(email) || lockoutStore.isLocked(clientIp)) {
         reply.code(429).send(problem("locked", "Too many failed logins. Try again later.", 429));
         return;
       }
@@ -84,6 +85,7 @@ export function registerRoutes(
       const operator = result.rows[0];
       if (!operator) {
         lockoutStore.recordFailure(email);
+        lockoutStore.recordFailure(clientIp);
         await auditLog(pool, "system", "login_failed", email, { reason: "unknown_operator" });
         reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
         return;
@@ -105,6 +107,7 @@ export function registerRoutes(
       }
       if (!passwordOk) {
         lockoutStore.recordFailure(email);
+        lockoutStore.recordFailure(clientIp);
         await auditLog(pool, "operator", "login_failed", email, {
           reason: "wrong_password",
           operator_id: operator.id,
@@ -122,6 +125,7 @@ export function registerRoutes(
       }
       if (!totpOk) {
         lockoutStore.recordFailure(email);
+        lockoutStore.recordFailure(clientIp);
         await auditLog(pool, "operator", "login_failed", email, {
           reason: "wrong_totp",
           operator_id: operator.id,
@@ -131,6 +135,7 @@ export function registerRoutes(
       }
 
       lockoutStore.clear(email);
+      lockoutStore.clear(clientIp);
       await auditLog(pool, "operator", "login", operator.email, {}, operator.id);
 
       const sessionId = makeSessionId();

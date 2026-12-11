@@ -103,12 +103,12 @@ describe("auth integration", () => {
       // auth helpers read TOTP_ENC_KEY from process.env; mirror config into env for tests.
       process.env.TOTP_ENC_KEY = testConfig.TOTP_ENC_KEY;
       process.env.SESSION_SECRET = testConfig.SESSION_SECRET;
-      // Clean test data from prior runs; operators are upserted below.
-      await pool.query("DELETE FROM credentials");
-      await pool.query("DELETE FROM agents WHERE name LIKE 'agent-%'");
       hub = createHub(testConfig);
       await hub.start({ host: "127.0.0.1", port: 0, metricsPort: 0 });
       base = await baseUrl(hub);
+      // Clean test data from prior runs now that migrations have run; operators are upserted below.
+      await pool.query("DELETE FROM credentials");
+      await pool.query("DELETE FROM agents WHERE name LIKE 'agent-%'");
       const seeds = await seedOperators(pool);
       adminTotp = seeds.adminTotp;
       viewerTotp = seeds.viewerTotp;
