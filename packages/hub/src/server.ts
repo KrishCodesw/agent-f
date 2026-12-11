@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import { Registry, collectDefaultMetrics } from "prom-client";
 import { runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
@@ -46,13 +46,25 @@ export function createHub(config: HubConfig) {
 
   async function start(options: ListenOptions = {}): Promise<void> {
     const migrationDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../migrations");
-    await runner({
-      databaseUrl: config.DATABASE_URL,
-      direction: "up",
-      dir: migrationDirectory,
-      migrationsTable: "pgmigrations",
-      log: () => undefined,
-    });
+    const migrationLock = new Client({ connectionString: config.DATABASE_URL });
+    const migrationLockId = 1095193934;
+    await migrationLock.connect();
+    try {
+      await migrationLock.query("SELECT pg_advisory_lock($1)", [migrationLockId]);
+      await runner({
+        databaseUrl: config.DATABASE_URL,
+        direction: "up",
+        dir: migrationDirectory,
+        migrationsTable: "pgmigrations",
+        log: () => undefined,
+      });
+    } finally {
+      try {
+        await migrationLock.query("SELECT pg_advisory_unlock($1)", [migrationLockId]);
+      } finally {
+        await migrationLock.end();
+      }
+    }
     try {
       await server.listen({ host: options.host ?? "0.0.0.0", port: options.port ?? config.PORT });
       await metricsServer.listen({
