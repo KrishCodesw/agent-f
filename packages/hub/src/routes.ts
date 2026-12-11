@@ -1,0 +1,352 @@
+import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { Pool } from "pg";
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
+import {
+  verifyPassword,
+  verifyTotp,
+  decryptTotpSecret,
+  makeSessionId,
+  hashSessionId,
+  makeCsrfToken,
+  SESSION_COOKIE,
+  SESSION_IDLE_MS,
+  SessionStore,
+  LockoutStore,
+} from "./auth.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    operator?: { id: string; email: string; role: string; csrfToken: string };
+    agentId?: string;
+  }
+}
+
+type Role = "admin" | "operator" | "viewer";
+
+function problem(type: string, title: string, status: number, detail?: string) {
+  const body: Record<string, unknown> = { type, title, status };
+  if (detail !== undefined) body.detail = detail;
+  return body;
+}
+
+function headerString(value: string | string[] | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function requireRole(allowed: Role[]) {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void | unknown> => {
+    const op = request.operator;
+    if (!op) return reply.code(401).send(problem("unauthenticated", "Not signed in", 401));
+    if (!allowed.includes(op.role as Role)) {
+      return reply.code(403).send(problem("forbidden", "Insufficient role", 403));
+    }
+  };
+}
+
+function requireCsrf(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  return (async () => {
+    const token = headerString(request.headers["x-csrf-token"]);
+    const op = request.operator;
+    if (!op || !token || token !== op.csrfToken) {
+      reply.code(403).send(problem("csrf", "Invalid or missing CSRF token", 403));
+      return;
+    }
+  })();
+}
+
+export function registerRoutes(
+  server: FastifyInstance,
+  pool: Pool,
+  sessionStore: SessionStore,
+  lockoutStore: LockoutStore,
+): void {
+  // ------------------------------------------------------------------ auth
+  server.post<{ Body: { email?: unknown; password?: unknown; code?: unknown } }>(
+    "/auth/login",
+    async (request, reply) => {
+      const { email, password, code } = request.body;
+      if (typeof email !== "string" || typeof password !== "string" || typeof code !== "string") {
+        reply.code(400).send(problem("invalid_request", "email, password and code are required", 400));
+        return;
+      }
+
+      if (lockoutStore.isLocked(email)) {
+        reply.code(429).send(problem("locked", "Too many failed logins. Try again later.", 429));
+        return;
+      }
+
+      const result = await pool.query(
+        "SELECT id, email, password_hash, totp_secret_enc, role, disabled_at FROM operators WHERE email = $1",
+        [email],
+      );
+      const operator = result.rows[0];
+      if (!operator) {
+        lockoutStore.recordFailure(email);
+        reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
+        return;
+      }
+      if (operator.disabled_at) {
+        reply.code(403).send(problem("disabled", "Operator is disabled", 403));
+        return;
+      }
+
+      let passwordOk = false;
+      try {
+        passwordOk = await verifyPassword(operator.password_hash, password);
+      } catch {
+        passwordOk = false;
+      }
+      if (!passwordOk) {
+        lockoutStore.recordFailure(email);
+        reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
+        return;
+      }
+
+      let totpOk = false;
+      try {
+        const secret = await decryptTotpSecret(Buffer.from(operator.totp_secret_enc, "hex"));
+        totpOk = verifyTotp(code, secret);
+      } catch {
+        totpOk = false;
+      }
+      if (!totpOk) {
+        lockoutStore.recordFailure(email);
+        reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
+        return;
+      }
+
+      lockoutStore.clear(email);
+
+      const sessionId = makeSessionId();
+      const csrfToken = makeCsrfToken();
+      sessionStore.create(sessionId, operator.id, csrfToken);
+      const sessionHash = hashSessionId(sessionId).toString("hex");
+
+      reply.setCookie(SESSION_COOKIE, sessionHash, {
+        path: "/",
+        httpOnly: true,
+        secure: true,
+        sameSite: "strict",
+        signed: true,
+        maxAge: Math.floor(SESSION_IDLE_MS / 1000),
+      });
+
+      reply.send({
+        operator: { id: operator.id, email: operator.email, role: operator.role },
+        csrfToken,
+      });
+    },
+  );
+
+  server.post("/auth/logout", async (request, reply) => {
+    const cookies = (request as unknown as { signedCookies?: Record<string, string> }).signedCookies;
+    const sessionId = cookies?.[SESSION_COOKIE];
+    if (sessionId) sessionStore.delete(sessionId);
+    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    reply.send({ ok: true });
+  });
+
+  server.get("/me", async (request, reply) => {
+    const op = request.operator;
+    if (!op) {
+      reply.code(401).send(problem("unauthenticated", "Not signed in", 401));
+      return;
+    }
+    reply.send({ operator: { id: op.id, email: op.email, role: op.role }, csrfToken: op.csrfToken });
+  });
+
+  // ------------------------------------------------------- session middleware
+  server.addHook("preHandler", async (request) => {
+    const cookies = (request as unknown as { signedCookies?: Record<string, string> }).signedCookies;
+    const sessionId = cookies?.[SESSION_COOKIE];
+    if (!sessionId) return;
+    const record = sessionStore.get(sessionId);
+    if (!record || sessionStore.isExpired(record)) {
+      sessionStore.delete(sessionId);
+      return;
+    }
+    const result = await pool.query(
+      "SELECT id, email, role FROM operators WHERE id = $1 AND disabled_at IS NULL",
+      [record.operatorId],
+    );
+    const operator = result.rows[0];
+    if (!operator) {
+      sessionStore.delete(sessionId);
+      return;
+    }
+    sessionStore.touch(sessionId);
+    request.operator = {
+      id: operator.id,
+      email: operator.email,
+      role: operator.role,
+      csrfToken: record.csrfToken,
+    };
+  });
+
+  // -------------------------------------------------------- agents (viewer+)
+  server.get(
+    "/agents",
+    { preHandler: [requireRole(["admin", "operator", "viewer"])] },
+    async (_request, reply) => {
+      const result = await pool.query(
+        `SELECT id, name, kind, lane, host_label, state, last_seen_at, disabled_at
+         FROM agents ORDER BY name`,
+      );
+      reply.send({ agents: result.rows });
+    },
+  );
+
+  server.post<{ Body: { name?: unknown; kind?: unknown; lane?: unknown; host_label?: unknown; workspace_path?: unknown } }>(
+    "/agents",
+    { preHandler: [requireRole(["admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { name, kind, lane, host_label, workspace_path } = request.body;
+      const schema = z.object({
+        name: z.string().min(1),
+        kind: z.enum(["claude_code", "opencode", "mcp_generic"]),
+        lane: z.enum(["A", "B", "C"]),
+        host_label: z.string().min(1),
+        workspace_path: z.string().optional(),
+      });
+      let parsed: z.infer<typeof schema>;
+      try {
+        parsed = schema.parse({ name, kind, lane, host_label, workspace_path });
+      } catch {
+        reply.code(400).send(problem("invalid_request", "Invalid agent fields", 400));
+        return;
+      }
+      try {
+        const result = await pool.query(
+          `INSERT INTO agents (name, kind, lane, host_label, workspace_path)
+           VALUES ($1,$2,$3,$4,$5) RETURNING id, name, kind, state`,
+          [parsed.name, parsed.kind, parsed.lane, parsed.host_label, parsed.workspace_path ?? null],
+        );
+        reply.send(result.rows[0]);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message.includes("unique")) {
+          reply.code(409).send(problem("agent_exists", "Agent name already exists", 409));
+          return;
+        }
+        throw err;
+      }
+    },
+  );
+
+  server.patch<{ Params: { id: string }; Body: { name?: unknown; disabled?: unknown } }>(
+    "/agents/:id",
+    { preHandler: [requireRole(["admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { name, disabled } = request.body;
+      const sets: string[] = [];
+      const values: unknown[] = [];
+      if (name !== undefined) {
+        sets.push(`name = $${values.push(name)}`);
+      }
+      if (disabled !== undefined) {
+        sets.push(`disabled_at = $${values.push(disabled ? new Date() : null)}`);
+      }
+      if (sets.length === 0) {
+        reply.code(400).send(problem("invalid_request", "Nothing to update", 400));
+        return;
+      }
+      values.push(id);
+      const result = await pool.query(
+        `UPDATE agents SET ${sets.join(", ")} WHERE id = $${values.length} RETURNING id, name, disabled_at`,
+        values,
+      );
+      if (result.rowCount === 0) {
+        reply.code(404).send(problem("not_found", "Agent not found", 404));
+        return;
+      }
+      reply.send(result.rows[0]);
+    },
+  );
+
+  server.delete<{ Params: { id: string } }>(
+    "/agents/:id",
+    { preHandler: [requireRole(["admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { id } = request.params;
+      const result = await pool.query("DELETE FROM agents WHERE id = $1 RETURNING id", [id]);
+      if (result.rowCount === 0) {
+        reply.code(404).send(problem("not_found", "Agent not found", 404));
+        return;
+      }
+      reply.send({ ok: true });
+    },
+  );
+
+  // ---------------------------------------------------- credentials (admin)
+  server.post<{ Params: { agentId: string }; Body: { kind?: unknown } }>(
+    "/agents/:agentId/credentials",
+    { preHandler: [requireRole(["admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { agentId } = request.params;
+      const { kind } = request.body;
+      const schema = z.object({ kind: z.enum(["connector", "mcp"]) });
+      let parsed: z.infer<typeof schema>;
+      try {
+        parsed = schema.parse({ kind });
+      } catch {
+        reply.code(400).send(problem("invalid_request", "kind must be 'connector' or 'mcp'", 400));
+        return;
+      }
+      const prefix = parsed.kind === "connector" ? "ahc_" : "ahm_";
+      const token = prefix + randomBytes(32).toString("base64url");
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+      const result = await pool.query(
+        `INSERT INTO credentials (id, agent_id, kind, token_hash, expires_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4)
+         RETURNING id`,
+        [agentId, parsed.kind, tokenHash, expiresAt],
+      );
+      reply.send({ id: result.rows[0].id, token }); // token shown once
+    },
+  );
+
+  server.delete<{ Params: { id: string } }>(
+    "/credentials/:id",
+    { preHandler: [requireRole(["admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { id } = request.params;
+      const result = await pool.query(
+        "UPDATE credentials SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING id",
+        [id],
+      );
+      if (result.rowCount === 0) {
+        reply.code(404).send(problem("not_found", "Credential not found or already revoked", 404));
+        return;
+      }
+      reply.send({ ok: true });
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Bearer credential verification (12.2 step 4): ahc_/ahm_ prefix, SHA-256 hash
+// ---------------------------------------------------------------------------
+
+export async function verifyCredential(
+  pool: Pool,
+  token: string,
+): Promise<{ agentId: string; kind: string } | null> {
+  const prefix = token.slice(0, 4);
+  if (prefix !== "ahc_" && prefix !== "ahm_") return null;
+  const kind = prefix === "ahc_" ? "connector" : "mcp";
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const result = await pool.query(
+    `SELECT id, agent_id, kind, revoked_at, expires_at FROM credentials
+     WHERE token_hash = $1 AND kind = $2`,
+    [tokenHash, kind],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  if (row.revoked_at !== null) return null;
+  if (new Date(row.expires_at) <= new Date()) return null;
+  return { agentId: row.agent_id, kind: row.kind };
+}

@@ -1,10 +1,13 @@
 import Fastify from "fastify";
+import cookie from "@fastify/cookie";
 import { Client, Pool } from "pg";
 import { Registry, collectDefaultMetrics } from "prom-client";
 import { runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { parseConfig, type HubConfig } from "./config.js";
+import { registerRoutes } from "./routes.js";
+import { SessionStore, LockoutStore } from "./auth.js";
 
 interface ListenOptions {
   host?: string;
@@ -30,6 +33,10 @@ export function createHub(config: HubConfig) {
   const registry = new Registry();
   collectDefaultMetrics({ register: registry });
 
+  const sessionStore = new SessionStore();
+  const lockoutStore = new LockoutStore();
+  registerRoutes(server, pool, sessionStore, lockoutStore);
+
   server.get("/healthz", async () => ({ status: "ok" }));
   server.get("/readyz", async (_request, reply) => {
     try {
@@ -45,6 +52,7 @@ export function createHub(config: HubConfig) {
   });
 
   async function start(options: ListenOptions = {}): Promise<void> {
+    await server.register(cookie, { secret: config.SESSION_SECRET });
     const migrationDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../migrations");
     const migrationLock = new Client({ connectionString: config.DATABASE_URL });
     const migrationLockId = 1095193934;

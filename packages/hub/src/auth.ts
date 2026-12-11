@@ -90,6 +90,8 @@ export const SESSION_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 export const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export interface SessionRecord {
+  operatorId: string;
+  csrfToken: string;
   createdAt: number;
   lastActivityAt: number;
 }
@@ -97,10 +99,10 @@ export interface SessionRecord {
 export class SessionStore {
   private sessions = new Map<Buffer, SessionRecord>();
 
-  create(sessionId: string): SessionRecord {
+  create(sessionId: string, operatorId: string, csrfToken: string): SessionRecord {
     const hash = hashSessionId(sessionId);
     const now = Date.now();
-    const record: SessionRecord = { createdAt: now, lastActivityAt: now };
+    const record: SessionRecord = { operatorId, csrfToken, createdAt: now, lastActivityAt: now };
     this.sessions.set(hash, record);
     return record;
   }
