@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseConfig, type HubConfig } from "./config.js";
 import { hashPassword, makeTotpSecret, totpSetupUri, encryptTotpSecret } from "./auth.js";
@@ -65,7 +66,7 @@ async function main(argv: string[]): Promise<void> {
 
 if (
   process.argv[1] &&
-  fileURLToPath(process.argv[1]) === fileURLToPath(import.meta.url)
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   main(process.argv).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error));

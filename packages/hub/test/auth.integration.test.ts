@@ -66,7 +66,7 @@ async function login(
 ): Promise<{ cookies: string; csrfToken: string }> {
   const { generateSync } = await import("otplib");
   const currentCode = generateSync({ secret: totpSecret });
-  const res = await fetch(`${base}/auth/login`, {
+  const res = await fetch(`${base}/v1/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password, code: currentCode }),
@@ -126,7 +126,7 @@ describe("auth integration", () => {
       expect(csrfToken).toBeTruthy();
     });
     it("/me returns operator and csrf token", async () => {
-      const res = await globalThis.fetch(`${base}/me`, { headers: { Cookie: cookies } });
+      const res = await globalThis.fetch(`${base}/v1/me`, { headers: { Cookie: cookies } });
       expect(res.status).toBe(200);
       const body = await res.json() as { operator: { email: string; role: string } };
       expect(body.operator.email).toBe("admin@example.com");
@@ -134,7 +134,7 @@ describe("auth integration", () => {
     });
 
     it("POST /agents happy path (admin)", async () => {
-      const res = await globalThis.fetch(`${base}/agents`, {
+      const res = await globalThis.fetch(`${base}/v1/agents`, {
         method: "POST",
         headers: {
           Cookie: cookies,
@@ -150,14 +150,14 @@ describe("auth integration", () => {
     });
 
     it("GET /agents lists agents (viewer+)", async () => {
-      const res = await globalThis.fetch(`${base}/agents`, { headers: { Cookie: cookies } });
+      const res = await globalThis.fetch(`${base}/v1/agents`, { headers: { Cookie: cookies } });
       expect(res.status).toBe(200);
       const body = await res.json() as { agents: unknown[] };
       expect(Array.isArray(body.agents)).toBe(true);
     });
 
     it("POST /agents without CSRF returns 403", async () => {
-      const res = await globalThis.fetch(`${base}/agents`, {
+      const res = await globalThis.fetch(`${base}/v1/agents`, {
         method: "POST",
         headers: { Cookie: cookies, "Content-Type": "application/json" },
         body: JSON.stringify({ name: "agent-b", kind: "opencode", lane: "B", host_label: "host-2" }),
@@ -166,7 +166,7 @@ describe("auth integration", () => {
     });
 
     it("PATCH /agents happy path (admin)", async () => {
-      const res = await globalThis.fetch(`${base}/agents/${agentId}`, {
+      const res = await globalThis.fetch(`${base}/v1/agents/${agentId}`, {
         method: "PATCH",
         headers: {
           Cookie: cookies,
@@ -179,7 +179,7 @@ describe("auth integration", () => {
     });
 
     it("POST /agents/:id/credentials returns token once (admin)", async () => {
-      const res = await globalThis.fetch(`${base}/agents/${agentId}/credentials`, {
+      const res = await globalThis.fetch(`${base}/v1/agents/${agentId}/credentials`, {
         method: "POST",
         headers: {
           Cookie: cookies,
@@ -195,7 +195,7 @@ describe("auth integration", () => {
     });
 
     it("DELETE /credentials/:id revokes (admin)", async () => {
-      const create = await globalThis.fetch(`${base}/agents/${agentId}/credentials`, {
+      const create = await globalThis.fetch(`${base}/v1/agents/${agentId}/credentials`, {
         method: "POST",
         headers: {
           Cookie: cookies,
@@ -205,7 +205,7 @@ describe("auth integration", () => {
         body: JSON.stringify({ kind: "mcp" }),
       });
       const created = await create.json() as { id: string };
-      const res = await globalThis.fetch(`${base}/credentials/${created.id}`, {
+      const res = await globalThis.fetch(`${base}/v1/credentials/${created.id}`, {
         method: "DELETE",
         headers: {
           Cookie: cookies,
@@ -217,7 +217,7 @@ describe("auth integration", () => {
 
     it("viewer cannot POST /agents (403)", async () => {
       const result = await login(globalThis.fetch, base, "viewer@example.com", "ViewPass1!", viewerTotp);
-      const res = await globalThis.fetch(`${base}/agents`, {
+      const res = await globalThis.fetch(`${base}/v1/agents`, {
         method: "POST",
         headers: {
           Cookie: result.cookies,
@@ -230,19 +230,19 @@ describe("auth integration", () => {
     });
 
     it("unauthenticated /me returns 401", async () => {
-      const res = await globalThis.fetch(`${base}/me`);
+      const res = await globalThis.fetch(`${base}/v1/me`);
       expect(res.status).toBe(401);
     });
 
     it("wrong password triggers lockout after 5 failures", async () => {
       for (let i = 0; i < 5; i += 1) {
-        await globalThis.fetch(`${base}/auth/login`, {
+        await globalThis.fetch(`${base}/v1/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email: "admin@example.com", password: "wrong", code: "000000" }),
         });
       }
-      const res = await globalThis.fetch(`${base}/auth/login`, {
+      const res = await globalThis.fetch(`${base}/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: "admin@example.com", password: "wrong", code: "000000" }),

@@ -35,7 +35,12 @@ export function createHub(config: HubConfig) {
 
   const sessionStore = new SessionStore();
   const lockoutStore = new LockoutStore();
-  registerRoutes(server, pool, sessionStore, lockoutStore);
+  server.register(
+    (instance) => {
+      registerRoutes(instance, pool, sessionStore, lockoutStore);
+    },
+    { prefix: "/v1" },
+  );
 
   server.get("/healthz", async () => ({ status: "ok" }));
   server.get("/readyz", async (_request, reply) => {
