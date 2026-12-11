@@ -5,7 +5,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 ## Tasks
 | Task | Name | Status |
 |---|---|---|
-| S0 | Spike: verify SDK calls | todo |
+| S0 | Spike: verify SDK calls | done |
 | M0 | Foundation | todo |
 | M1 | Contracts and auth | todo |
 | M2 | Event pipeline | todo |
@@ -22,7 +22,8 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 none
 
 ## Decisions
-none
+- OpenCode adapter (M7) should spawn `opencode serve` and connect via `@opencode/client` (network client), not `@opencode/sdk` in-process, matching spec 10.3's start-serve→poll-health→connect flow.
+- Auth for OpenCode 2.x is Basic `opencode:${OPENCODE_PASSWORD}`; health endpoint is `/api/info`; interrupt uses `session.interrupt` (not `session.abort`).
 
 ## Spec deviations
 - OpenCode adapter (spec 10.3): spec 10.3 was written against an older SDK (`@opencode-ai/sdk`, `createOpencodeClient`, Bearer password, `/api/health`, `session.abort`). The installed OpenCode is 2.x (CLI 2.4.4; `@opencode/sdk` 2.5.1 / `@opencode/client` 2.5.1). Verified against a real `OPENCODE_PASSWORD=spike-pass opencode serve --hostname 127.0.0.1 --port 41000`:
