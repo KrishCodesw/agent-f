@@ -25,8 +25,26 @@ none
 none
 
 ## Spec deviations
-- OpenCode adapter (spec 10.3): spec says the client sends the server password in the `Authorization` header and the authenticated flow (create session, send prompt, subscribe to events, abort, answer permission request) works. In testing against `opencode serve` 2.4.4, the server returned HTTP 401 `UnauthorizedError` for every `Authorization` format tried with the printed/set server password, so authenticated calls could not be exercised.
-  - Exact spec text change: item 3 ("The client sends the server password in the `Authorization` header.") and item 6 (permission response call) need to be clarified to state that authentication must be confirmed against the running `opencode` CLI version; the password-in-header flow alone is not sufficient as written.
+- OpenCode adapter (spec 10.3): spec 10.3 was written against an older SDK (`@opencode-ai/sdk`, `createOpencodeClient`, Bearer password, `/api/health`, `session.abort`). The installed OpenCode is 2.x (CLI 2.4.4; `@opencode/sdk` 2.5.1 / `@opencode/client` 2.5.1). Verified against a real `OPENCODE_PASSWORD=spike-pass opencode serve --hostname 127.0.0.1 --port 41000`:
+  - Auth is Basic auth `opencode:${OPENCODE_PASSWORD}`, not Bearer token in `Authorization`. Env var is `OPENCODE_PASSWORD` (generated and printed if unset), not `OPENCODE_SERVER_PASSWORD`.
+  - Health/liveness endpoint is `GET /api/info` (returns JSON `{version,pid,capabilities}`), not `/api/health`. `/api/health` returns the SPA HTML / 401.
+  - `session.create({location:{directory}})` returns HTTP 500 (spec lists `cwd` as an option). `session.create({})` works.
+  - `session.prompt({sessionID,text})` works. `session.interrupt({sessionID})` works (spec says `session.abort` — method does not exist).
+  - `event.subscribe({types})` exists but times out: no events flow without an active agent/model (no API key configured), so execution/permission events could not be observed live.
+  - `permission.reply({sessionID,requestID,decision})` exists but `requestID` must start with "per"; a real permission request requires a tool call, which needs a model/API key.
+  - Event types available (from SDK types, not observed live): `session.idle`, `session.execution.started`, `permission.asked`, `permission.replied`, `session.text.started/delta/ended`.
+  - Adapter should SPAWN `opencode serve` (spec 10.3 start() starts the child process) and connect via `@opencode/client` network client; `@opencode/sdk` in-process is an alternative but does not match the start-serve→poll-health→connect flow.
+  - Exact spec text changes:
+    - 10.3 item 1: `OPENCODE_SERVER_PASSWORD` → `OPENCODE_PASSWORD` (generated and printed if unset).
+    - 10.3 item 2: health endpoint `/api/health` → `/api/info`; poll until it returns JSON `{version,...}`.
+    - 10.3 item 3: "sends the server password in the `Authorization` header" → "uses Basic auth with username `opencode` and the server password".
+    - 10.3 item 4: `session.create` options `cwd` → `location.directory`; note that passing `location.directory` returns 500 against serve 2.4.4, so the adapter must omit it or handle the error.
+    - 10.3 item 5: `event.subscribe()` — add that events require a configured model/API key; add `session.interrupt` (not `session.abort`) for interrupt.
+    - 10.3 item 6: permission response call → `permission.reply({sessionID,requestID,decision})`, `requestID` prefixed with "per".
+    - 10.3 item 7: `interrupt()` calls `session.abort` → `interrupt()` calls `session.interrupt()`.
+- Spec 14.5 (runner): `EXTRA_NPM: opencode-ai` — the `opencode` binary is provided by `@opencode/cli`; verify whether `opencode-ai` installs the CLI or whether this should be `@opencode/cli`.
+- Spec 14.6: "The runner image pins one version of the `opencode` CLI." → add the pinned version (observed 2.4.4) so contract tests run against a fixed version.
+- Spec 17.1 (integration): "one real OpenCode agent" → document that the OpenCode agent connects via Basic auth `opencode:${OPENCODE_PASSWORD}` to `opencode serve` on a free port 41000-41999, health checked at `/api/info`.
 
 ## Blocked
 none
