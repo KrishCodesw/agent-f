@@ -19,7 +19,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
-M1
+M1 done
 
 ## Checkpoint
 M1 contracts and auth implemented; `scripts/verify` passes against real Postgres (auth integration tests: happy paths, 401/403 access matrix, lockout, CSRF failure, token shown once, revoked credential rejected; contract fixtures validate/fail as expected).
@@ -28,6 +28,9 @@ M1 contracts and auth implemented; `scripts/verify` passes against real Postgres
 - Docker is deferred. Local PostgreSQL is used (DATABASE_URL and TEST_DATABASE_URL in .env, see docs/LOCAL.md). Compose and Docker files stay unchanged until M10.
 - OpenCode adapter (M7) should spawn `opencode serve` and connect via `@opencode/client` (network client), not `@opencode/sdk` in-process, matching spec 10.3's start-serve→poll-health→connect flow.
 - Auth for OpenCode 2.x is Basic `opencode:${OPENCODE_PASSWORD}`; health endpoint is `/api/info`; interrupt uses `session.interrupt` (not `session.abort`).
+- M1 changed: shared zod schemas + fixtures for AgentEvent, Command/CommandResult, dashboard/connector frames, problem+json (18 contract tests).
+- M1 changed: hub auth — argon2id (64 MiB, 3 passes, 1 lane), TOTP AES-256-GCM, __Host-ah_session cookie (30m idle / 12h absolute), X-CSRF-Token, lockout after 5 failures in 15 min.
+- M1 changed: REST auth, /me, agents CRUD, credentials (ahc_/ahm_, SHA-256 hash, shown once, 90 days), roles; audit rows; CLI create-admin prints TOTP URI.
 
 ## Spec deviations
 - OpenCode adapter (spec 10.3): spec 10.3 was written against an older SDK (`@opencode-ai/sdk`, `createOpencodeClient`, Bearer password, `/api/health`, `session.abort`). The installed OpenCode is 2.x (CLI 2.4.4; `@opencode/sdk` 2.5.1 / `@opencode/client` 2.5.1). Verified against a real `OPENCODE_PASSWORD=spike-pass opencode serve --hostname 127.0.0.1 --port 41000`:
@@ -50,6 +53,7 @@ M1 contracts and auth implemented; `scripts/verify` passes against real Postgres
 - Spec 14.5 (runner): `EXTRA_NPM: opencode-ai` — the `opencode` binary is provided by `@opencode/cli`; verify whether `opencode-ai` installs the CLI or whether this should be `@opencode/cli`.
 - Spec 14.6: "The runner image pins one version of the `opencode` CLI." → add the pinned version (observed 2.4.4) so contract tests run against a fixed version.
 - Spec 17.1 (integration): "one real OpenCode agent" → document that the OpenCode agent connects via Basic auth `opencode:${OPENCODE_PASSWORD}` to `opencode serve` on a free port 41000-41999, health checked at `/api/info`.
+- M1: allowed PORT/METRICS_PORT = 0 (ephemeral test ports) though schema default is min 1; session store is in-memory for M1 (persist in later milestone).
 
 ## Blocked
 Docker/PostgreSQL and `TEST_DATABASE_URL` are unavailable here; container/database acceptance and hosted CI remain unverified.
