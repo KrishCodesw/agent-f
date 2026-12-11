@@ -8,5 +8,8 @@
     "lint": "corepack pnpm --dir ../.. run lint",
     "test": "corepack pnpm --dir ../.. run test",
     "build": "corepack pnpm --dir ../.. run build"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

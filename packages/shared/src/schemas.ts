@@ -1,0 +1,248 @@
+import { z } from "zod";
+
+/* ========================================================================
+   7 Event contract (spec section 7)
+   ======================================================================== */
+
+// --- 7.1 Envelope ---
+export const AgentEventSchema = z.object({
+  schemaVersion: z.literal(1),
+  eventId: z.string().uuid(),
+  agentId: z.string().uuid(),
+  agentSeq: z.number().int().nonnegative(),
+  sessionId: z.string().nullable(),
+  taskId: z.string().nullable(),
+  type: z.string(),
+  ts: z.string().datetime(),
+  payload: z.record(z.string(), z.unknown()),
+});
+
+export type AgentEvent = z.infer<typeof AgentEventSchema>;
+
+// --- 7.2 Event type payloads ---
+export const AgentOnlinePayloadSchema = z.object({
+  version: z.string(),
+  capabilities: z.array(z.string()),
+});
+export type AgentOnlinePayload = z.infer<typeof AgentOnlinePayloadSchema>;
+
+export const AgentOfflinePayloadSchema = z.object({
+  reason: z.string(),
+});
+export type AgentOfflinePayload = z.infer<typeof AgentOfflinePayloadSchema>;
+
+export const AgentStatusPayloadSchema = z.object({
+  state: z.string(),
+  detail: z.string().max(500),
+});
+export type AgentStatusPayload = z.infer<typeof AgentStatusPayloadSchema>;
+
+export const TaskStartedPayloadSchema = z.object({
+  prompt: z.string(),
+});
+export type TaskStartedPayload = z.infer<typeof TaskStartedPayloadSchema>;
+
+export const MessageChunkPayloadSchema = z.object({
+  role: z.literal("assistant"),
+  text: z.string(),
+});
+export type MessageChunkPayload = z.infer<typeof MessageChunkPayloadSchema>;
+
+export const MessageFinalPayloadSchema = z.object({
+  role: z.union([z.literal("assistant"), z.literal("operator")]),
+  text: z.string(),
+  truncated: z.boolean(),
+});
+export type MessageFinalPayload = z.infer<typeof MessageFinalPayloadSchema>;
+
+export const ToolCallPayloadSchema = z.object({
+  callId: z.string(),
+  name: z.string(),
+  input: z.unknown(),
+  truncated: z.boolean(),
+});
+export type ToolCallPayload = z.infer<typeof ToolCallPayloadSchema>;
+
+export const ToolResultPayloadSchema = z.object({
+  callId: z.string(),
+  ok: z.boolean(),
+  outputPreview: z.unknown(),
+  truncated: z.boolean(),
+});
+export type ToolResultPayload = z.infer<typeof ToolResultPayloadSchema>;
+
+export const ApprovalRequestedPayloadSchema = z.object({
+  approvalId: z.string().uuid(),
+  tool: z.string(),
+  input: z.unknown(),
+  reason: z.string(),
+  expiresAt: z.string().datetime(),
+});
+export type ApprovalRequestedPayload = z.infer<typeof ApprovalRequestedPayloadSchema>;
+
+export const ApprovalDecidedPayloadSchema = z.object({
+  approvalId: z.string().uuid(),
+  decision: z.enum(["approved", "denied"]),
+  decidedBy: z.string().uuid(),
+});
+export type ApprovalDecidedPayload = z.infer<typeof ApprovalDecidedPayloadSchema>;
+
+export const TaskFinishedPayloadSchema = z.object({
+  outcome: z.enum(["succeeded", "failed", "cancelled"]),
+  summary: z.string(),
+  costUsd: z.number().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+});
+export type TaskFinishedPayload = z.infer<typeof TaskFinishedPayloadSchema>;
+
+export const ErrorPayloadSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  retryable: z.boolean(),
+});
+export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
+
+/* ========================================================================
+   8 Command contract (spec section 8)
+   ======================================================================== */
+
+export const CommandSchema = z.object({
+  schemaVersion: z.literal(1),
+  commandId: z.string().uuid(),
+  agentId: z.string().uuid(),
+  type: z.enum([
+    "start_task",
+    "send_message",
+    "interrupt",
+    "stop_session",
+    "approval_decision",
+  ]),
+  issuedAt: z.string().datetime(),
+  issuedBy: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+});
+
+export type Command = z.infer<typeof CommandSchema>;
+
+export const CommandResultSchema = z.object({
+  commandId: z.string().uuid(),
+  status: z.enum(["accepted", "rejected", "done"]),
+  detail: z.string().optional(),
+});
+
+export type CommandResult = z.infer<typeof CommandResultSchema>;
+
+/* ========================================================================
+   9.1 REST errors (problem+json, RFC 7807)
+   ======================================================================== */
+
+export const ProblemJsonSchema = z.object({
+  type: z.string().optional(),
+  title: z.string(),
+  status: z.number().int().nonnegative().max(599),
+  detail: z.string().optional(),
+  instance: z.string().optional(),
+});
+
+export type ProblemJson = z.infer<typeof ProblemJsonSchema>;
+
+/* ========================================================================
+   9.2 Dashboard WebSocket frames (spec section 9.2)
+   ======================================================================== */
+
+export const DashboardHelloSchema = z.object({
+  t: z.literal("hello"),
+  lastSeq: z.number().int().nonnegative(),
+});
+
+export const DashboardWelcomeSchema = z.object({
+  t: z.literal("welcome"),
+  headSeq: z.number().int().nonnegative(),
+  serverTime: z.string().datetime(),
+});
+
+export const DashboardEventSchema = z.object({
+  t: z.literal("event"),
+  seq: z.number().int().nonnegative(),
+  event: AgentEventSchema,
+});
+
+export const DashboardResyncSchema = z.object({
+  t: z.literal("resync"),
+  reason: z.string(),
+});
+
+export const DashboardPingSchema = z.object({ t: z.literal("ping") });
+export const DashboardPongSchema = z.object({ t: z.literal("pong") });
+
+export const DashboardFrameSchema = z.discriminatedUnion("t", [
+  DashboardHelloSchema,
+  DashboardWelcomeSchema,
+  DashboardEventSchema,
+  DashboardResyncSchema,
+  DashboardPingSchema,
+  DashboardPongSchema,
+]);
+
+export type DashboardFrame = z.infer<typeof DashboardFrameSchema>;
+
+/* ========================================================================
+   9.3 Connector WebSocket frames (spec section 9.3)
+   ======================================================================== */
+
+export const ConnectorHelloSchema = z.object({
+  t: z.literal("hello"),
+  connectorVersion: z.string(),
+  kind: z.string(),
+  capabilities: z.array(z.string()),
+  lastAckedAgentSeq: z.number().int().nonnegative(),
+});
+
+export const ConnectorReadySchema = z.object({
+  t: z.literal("ready"),
+  expectedAgentSeq: z.number().int().nonnegative(),
+  heartbeatSec: z.number().int().nonnegative(),
+});
+
+export const ConnectorEventsSchema = z.object({
+  t: z.literal("events"),
+  events: z.array(AgentEventSchema).min(1).max(100),
+});
+
+export const ConnectorAckSchema = z.object({
+  t: z.literal("ack"),
+  upToAgentSeq: z.number().int().nonnegative(),
+});
+
+export const ConnectorCommandSchema = z.object({
+  t: z.literal("command"),
+  command: CommandSchema,
+});
+
+export const ConnectorResultSchema = z.object({
+  t: z.literal("result"),
+  result: CommandResultSchema,
+});
+
+export const ConnectorRejectSchema = z.object({
+  t: z.literal("reject"),
+  code: z.string(),
+  expectedAgentSeq: z.number().int().nonnegative(),
+});
+
+export const ConnectorPingSchema = z.object({ t: z.literal("ping") });
+export const ConnectorPongSchema = z.object({ t: z.literal("pong") });
+
+export const ConnectorFrameSchema = z.discriminatedUnion("t", [
+  ConnectorHelloSchema,
+  ConnectorReadySchema,
+  ConnectorEventsSchema,
+  ConnectorAckSchema,
+  ConnectorCommandSchema,
+  ConnectorResultSchema,
+  ConnectorRejectSchema,
+  ConnectorPingSchema,
+  ConnectorPongSchema,
+]);
+
+export type ConnectorFrame = z.infer<typeof ConnectorFrameSchema>;
