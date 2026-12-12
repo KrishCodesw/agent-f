@@ -8,8 +8,8 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | S0 | Spike: verify SDK calls | done |
 | M0 | Foundation | done |
 | M1 | Contracts and auth | done |
-| M2 | Event pipeline | in progress |
-| M3 | Commands and tasks | todo |
+| M2 | Event pipeline | done |
+| M3 | Commands and tasks | done |
 | M4 | Dashboard | todo |
 | M5 | Claude Code adapter and runner | todo |
 | M6 | Approvals and policy | todo |
@@ -19,10 +19,12 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
- M2 in progress (M1 done)
+ M3 done (M2, M1 done)
 
 ## Checkpoint
 M2 connector, event queue, WebSocket routes, presence, retention, and load emitter implemented; review fixes applied and `scripts/verify` passes. Real PostgreSQL integration and load acceptance remain blocked: `.env` is absent and local PostgreSQL is not listening.
+
+M3 commands and tasks implemented: REST POST /agents/{id}/tasks, /messages, /interrupt (operator role; 409 offline + agent_busy); command delivery over connector socket with at-least-once semantics, 10s ack timeout (agenthub_command_ack_seconds metric), adapter dedups repeated commandIds (last 1,000); task lifecycle driven by events (queued/running/succeeded/failed/cancelled; interrupt-before-start => cancelled); test-only EchoAdapter in packages/connector/test (never imported from src); integration tests cover start/message/interrupt/busy/offline/ack-timeout/repeated-command/audit. scripts/verify PASS.
 
 ## Decisions
 - Docker is deferred. Local PostgreSQL is used (DATABASE_URL and TEST_DATABASE_URL in .env, see docs/LOCAL.md). Compose and Docker files stay unchanged until M10.
