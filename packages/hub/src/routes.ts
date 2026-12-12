@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Pool } from "pg";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   verifyPassword,
@@ -18,6 +18,9 @@ import { registerWebSocketRoutes } from "./websockets.js";
 import type { DashboardBroadcaster } from "./dashboard.js";
 import type { EventPipeline } from "./event-pipeline.js";
 import type { PresenceTracker } from "./presence.js";
+import type { CommandTracker } from "./commands.js";
+import type WebSocket from "ws";
+import type { Command, CommandResult } from "../../shared/src/schemas.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -27,6 +30,11 @@ declare module "fastify" {
 }
 
 type Role = "admin" | "operator" | "viewer";
+
+export interface CommandSocketRegistry {
+  connectorSockets: Map<string, WebSocket>;
+  onCommandResult: (agentId: string, result: CommandResult) => void;
+}
 
 function problem(type: string, title: string, status: number, detail?: string) {
   const body: Record<string, unknown> = { type, title, status };
@@ -68,6 +76,8 @@ export function registerRoutes(
   eventPipeline: EventPipeline,
   dashboard: DashboardBroadcaster,
   presence: PresenceTracker,
+  commandTracker: CommandTracker,
+  sockets: CommandSocketRegistry,
 ): void {
   // ------------------------------------------------------------------ auth
   server.post<{ Body: { email?: unknown; password?: unknown; code?: unknown } }>(
@@ -398,6 +408,192 @@ export function registerRoutes(
     },
   );
 
+  // ---------------------------------------------------------------- commands
+  async function requireAgent(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<{ id: string; state: string } | null> {
+    const { id } = request.params as { id: string };
+    const result = await pool.query<{ id: string; state: string }>("SELECT id, state FROM agents WHERE id = $1", [
+      id,
+    ]);
+    const agent = result.rows[0];
+    if (!agent) {
+      reply.code(404).send(problem("not_found", "Agent not found", 404));
+      return null;
+    }
+    if (agent.state === "offline") {
+      reply.code(409).send(problem("agent_offline", "Agent is offline", 409));
+      return null;
+    }
+    return agent;
+  }
+
+  async function hasRunningTask(agentId: string): Promise<boolean> {
+    const result = await pool.query<{ id: string }>(
+      "SELECT id FROM tasks WHERE agent_id = $1 AND state = 'running' LIMIT 1",
+      [agentId],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  function commandFor(agentId: string, operatorId: string, type: Command["type"], payload: Record<string, unknown>): Command {
+    return {
+      schemaVersion: 1,
+      commandId: randomUUID(),
+      agentId,
+      type,
+      issuedAt: new Date().toISOString(),
+      issuedBy: operatorId,
+      payload,
+    };
+  }
+
+  server.post<{ Params: { id: string }; Body: { prompt?: unknown } }>(
+    "/agents/:id/tasks",
+    { preHandler: [requireRole(["operator", "admin"]), requireCsrf] },
+    async (request, reply) => {
+      const agent = await requireAgent(request, reply);
+      if (!agent) return;
+      const { id: agentId } = agent;
+      const { prompt } = request.body;
+      if (typeof prompt !== "string" || prompt.length === 0) {
+        reply.code(400).send(problem("invalid_request", "prompt is required", 400));
+        return;
+      }
+      if (await hasRunningTask(agentId)) {
+        reply.code(409).send(problem("agent_busy", "Agent already has a running task", 409));
+        return;
+      }
+      const operatorId = request.operator!.id;
+      const taskResult = await pool.query<{ id: string }>(
+        `INSERT INTO tasks (agent_id, prompt, created_by)
+         VALUES ($1, $2, $3) RETURNING id`,
+        [agentId, prompt, operatorId],
+      );
+      const taskId = taskResult.rows[0]!.id;
+      const command = commandFor(agentId, operatorId, "start_task", { taskId, prompt });
+      try {
+        await commandTracker.send(agentId, command, taskId);
+        await auditLog(pool, "operator", "command", taskId, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+        });
+        reply.code(202).send({ id: taskId, state: "queued" });
+      } catch (error) {
+        await pool.query("UPDATE tasks SET state = 'failed', finished_at = now(), summary = $2 WHERE id = $1", [
+          taskId,
+          error instanceof Error ? error.message : String(error),
+        ]);
+        await auditLog(pool, "operator", "command", taskId, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        reply.code(504).send(problem("command_timeout", "Command result not received in time", 504));
+      }
+    },
+  );
+
+  server.post<{ Params: { id: string }; Body: { text?: unknown; via?: unknown } }>(
+    "/agents/:id/messages",
+    { preHandler: [requireRole(["operator", "admin"]), requireCsrf] },
+    async (request, reply) => {
+      const agent = await requireAgent(request, reply);
+      if (!agent) return;
+      const { id: agentId } = agent;
+      if (!(await hasRunningTask(agentId))) {
+        reply.code(409).send(problem("agent_busy", "Agent has no running task to message", 409));
+        return;
+      }
+      const { text, via } = request.body;
+      if (typeof text !== "string" || text.length === 0) {
+        reply.code(400).send(problem("invalid_request", "text is required", 400));
+        return;
+      }
+      if (typeof via !== "string" || !["text", "voice"].includes(via)) {
+        reply.code(400).send(problem("invalid_request", "via must be 'text' or 'voice'", 400));
+        return;
+      }
+      const operatorId = request.operator!.id;
+      await pool.query(
+        `INSERT INTO messages (agent_id, direction, via, body, operator_id)
+         VALUES ($1, 'operator_to_agent', $2, $3, $4)`,
+        [agentId, via, text, operatorId],
+      );
+      const command = commandFor(agentId, operatorId, "send_message", { text, via });
+      try {
+        await commandTracker.send(agentId, command);
+        await auditLog(pool, "operator", "command", agentId, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+        });
+        reply.code(202).send({ ok: true });
+      } catch (error) {
+        await auditLog(pool, "operator", "command", agentId, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        reply.code(504).send(problem("command_timeout", "Command result not received in time", 504));
+      }
+    },
+  );
+
+  server.post<{ Params: { id: string } }>(
+    "/agents/:id/interrupt",
+    { preHandler: [requireRole(["operator", "admin"]), requireCsrf] },
+    async (request, reply) => {
+      const agent = await requireAgent(request, reply);
+      if (!agent) return;
+      const { id: agentId } = agent;
+      const taskResult = await pool.query<{ id: string; state: string }>(
+        "SELECT id, state FROM tasks WHERE agent_id = $1 AND state IN ('queued','running') ORDER BY created_at DESC LIMIT 1",
+        [agentId],
+      );
+      const task = taskResult.rows[0];
+      if (!task) {
+        reply.code(409).send(problem("no_task", "Agent has no task to interrupt", 409));
+        return;
+      }
+      const operatorId = request.operator!.id;
+      const command = commandFor(agentId, operatorId, "interrupt", { taskId: task.id });
+      try {
+        await commandTracker.send(agentId, command, task.id);
+        if (task.state === "queued") {
+          await pool.query(
+            "UPDATE tasks SET state = 'cancelled', finished_at = now() WHERE id = $1 AND state = 'queued'",
+            [task.id],
+          );
+        }
+        await auditLog(pool, "operator", "command", task.id, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+        });
+        reply.code(202).send({ id: task.id, state: task.state === "queued" ? "cancelled" : "interrupting" });
+      } catch (error) {
+        await auditLog(pool, "operator", "command", task.id, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        reply.code(504).send(problem("command_timeout", "Command result not received in time", 504));
+      }
+    },
+  );
+
   registerWebSocketRoutes(
     server,
     pool,
@@ -405,6 +601,8 @@ export function registerRoutes(
     dashboard,
     presence,
     requireRole(["admin", "operator", "viewer"]),
+    sockets.connectorSockets,
+    sockets.onCommandResult,
   );
 }
 

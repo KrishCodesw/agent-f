@@ -55,6 +55,12 @@ export function createEventMetrics(registry: Registry) {
       labelNames: ["lane"],
       registers: [registry],
     }),
+    commandAckSeconds: new Histogram({
+      name: "agenthub_command_ack_seconds",
+      help: "Time from command dispatch to command result from the adapter.",
+      labelNames: ["type", "outcome"],
+      registers: [registry],
+    }),
   };
 }
 
