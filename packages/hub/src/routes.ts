@@ -14,6 +14,10 @@ import {
   LockoutStore,
 } from "./auth.js";
 import { auditLog } from "./audit.js";
+import { registerWebSocketRoutes } from "./websockets.js";
+import type { DashboardBroadcaster } from "./dashboard.js";
+import type { EventPipeline } from "./event-pipeline.js";
+import type { PresenceTracker } from "./presence.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -61,6 +65,9 @@ export function registerRoutes(
   pool: Pool,
   sessionStore: SessionStore,
   lockoutStore: LockoutStore,
+  eventPipeline: EventPipeline,
+  dashboard: DashboardBroadcaster,
+  presence: PresenceTracker,
 ): void {
   // ------------------------------------------------------------------ auth
   server.post<{ Body: { email?: unknown; password?: unknown; code?: unknown } }>(
@@ -389,6 +396,15 @@ export function registerRoutes(
       });
       reply.send({ ok: true });
     },
+  );
+
+  registerWebSocketRoutes(
+    server,
+    pool,
+    eventPipeline,
+    dashboard,
+    presence,
+    requireRole(["admin", "operator", "viewer"]),
   );
 }
 

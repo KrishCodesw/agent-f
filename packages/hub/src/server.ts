@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
 import { Client, Pool } from "pg";
 import { Registry, collectDefaultMetrics } from "prom-client";
 import { runner } from "node-pg-migrate";
@@ -8,6 +9,10 @@ import { dirname, resolve } from "node:path";
 import { parseConfig, type HubConfig } from "./config.js";
 import { registerRoutes } from "./routes.js";
 import { SessionStore, LockoutStore } from "./auth.js";
+import { createEventMetrics, EventPipeline } from "./event-pipeline.js";
+import { DashboardBroadcaster } from "./dashboard.js";
+import { PresenceTracker } from "./presence.js";
+import { startEventRetention } from "./jobs.js";
 
 interface ListenOptions {
   host?: string;
@@ -32,12 +37,22 @@ export function createHub(config: HubConfig) {
   const metricsServer = Fastify({ logger: false });
   const registry = new Registry();
   collectDefaultMetrics({ register: registry });
+  const eventMetrics = createEventMetrics(registry);
+  const dashboard = new DashboardBroadcaster(pool, eventMetrics);
+  const eventPipeline = new EventPipeline(pool, eventMetrics, (event) => dashboard.publish(event));
+  const presence = new PresenceTracker(
+    pool,
+    eventMetrics,
+    (agentId, reason) => eventPipeline.recordOffline(agentId, reason),
+    (error) => server.log.error({ err: error }, "Presence sweep failed"),
+  );
 
   const sessionStore = new SessionStore();
   const lockoutStore = new LockoutStore();
+  server.register(websocket, { options: { maxPayload: 1024 * 1024 } });
   server.register(
     (instance) => {
-      registerRoutes(instance, pool, sessionStore, lockoutStore);
+      registerRoutes(instance, pool, sessionStore, lockoutStore, eventPipeline, dashboard, presence);
     },
     { prefix: "/v1" },
   );
@@ -71,6 +86,9 @@ export function createHub(config: HubConfig) {
         migrationsTable: "pgmigrations",
         log: () => undefined,
       });
+      await eventPipeline.refreshAgentGauge();
+      presence.start();
+      stopRetention = startEventRetention(pool);
     } finally {
       try {
         await migrationLock.query("SELECT pg_advisory_unlock($1)", [migrationLockId]);
@@ -91,10 +109,14 @@ export function createHub(config: HubConfig) {
   }
 
   async function stop(): Promise<void> {
+    presence.stop();
+    stopRetention?.();
+    dashboard.closeAll();
     await Promise.allSettled([server.close(), metricsServer.close(), pool.end()]);
   }
 
-  return { server, metricsServer, pool, start, stop };
+  let stopRetention: (() => void) | undefined;
+  return { server, metricsServer, pool, eventPipeline, presence, start, stop };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

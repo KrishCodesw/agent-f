@@ -42,6 +42,8 @@ The dashboard connects to `wss://HOST/v1/ws` with the session cookie. Messages a
 
 After `hello`, the hub sends all events with `seq` higher than `lastSeq`, up to 10,000. If more events exist, the hub sends `resync`.
 
+The `event` field contains an `AgentEvent` or a hub-generated `HubOfflineEvent` from section 7.1. The dashboard orders both types by the global `seq` field.
+
 ### 9.3 Connector WebSocket
 
 The connector connects to `wss://HOST/v1/connector` with the header `Authorization: Bearer TOKEN`.

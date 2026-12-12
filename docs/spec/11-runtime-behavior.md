@@ -40,6 +40,8 @@ A task changes from `queued` to `running` when the hub stores `task.started`. It
 
 The presence sweep runs every 10 seconds. The hub stores an `agent.offline` event each time it sets an agent offline.
 
+The hub-generated event uses `source: hub` and `agentSeq: null`; it does not advance the producer sequence.
+
 ### 11.4 Approvals
 
 1. The adapter calls the approval handler. The hub inserts an `approvals` row with `expires_at` set to 10 minutes later. It stores `approval.requested`.

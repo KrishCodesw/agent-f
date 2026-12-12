@@ -31,6 +31,22 @@ export const AgentOfflinePayloadSchema = z.object({
 });
 export type AgentOfflinePayload = z.infer<typeof AgentOfflinePayloadSchema>;
 
+export const HubOfflineEventSchema = z.object({
+  schemaVersion: z.literal(1),
+  eventId: z.string().uuid(),
+  agentId: z.string().uuid(),
+  agentSeq: z.null(),
+  source: z.literal("hub"),
+  sessionId: z.string().nullable(),
+  taskId: z.string().nullable(),
+  type: z.literal("agent.offline"),
+  ts: z.string().datetime(),
+  payload: AgentOfflinePayloadSchema,
+});
+
+export type HubOfflineEvent = z.infer<typeof HubOfflineEventSchema>;
+export type HubEvent = AgentEvent | HubOfflineEvent;
+
 export const AgentStatusPayloadSchema = z.object({
   state: z.string(),
   detail: z.string().max(500),
@@ -164,7 +180,7 @@ export const DashboardWelcomeSchema = z.object({
 export const DashboardEventSchema = z.object({
   t: z.literal("event"),
   seq: z.number().int().nonnegative(),
-  event: AgentEventSchema,
+  event: z.union([AgentEventSchema, HubOfflineEventSchema]),
 });
 
 export const DashboardResyncSchema = z.object({
