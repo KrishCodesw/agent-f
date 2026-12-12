@@ -108,7 +108,8 @@ describe("auth integration", () => {
       await hub.start({ host: "127.0.0.1", port: 0, metricsPort: 0 });
       base = await baseUrl(hub);
       // Clean test data from prior runs now that migrations have run; operators are upserted below.
-      await pool.query("DELETE FROM credentials");
+      // Keep cleanup scoped to this test file. Agent deletion cascades to credentials.
+      // A global credential delete can race with other integration test files.
       await pool.query("DELETE FROM agents WHERE name LIKE 'agent-%'");
       const seeds = await seedOperators(pool);
       adminTotp = seeds.adminTotp;
