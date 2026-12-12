@@ -9,6 +9,8 @@ export interface ConnectorClientOptions {
   kind: string;
   capabilities: string[];
   sequencer: Sequencer;
+  /** Invoked on the first `ready` frame with the expected agent sequence. */
+  onReady?: (expectedAgentSeq: number) => void;
 }
 
 const reconnectDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
@@ -24,6 +26,7 @@ export class ConnectorClient {
   private rejectFirstReady: ((error: Error) => void) | undefined;
   private firstReady = false;
   private nextSendSeq = 1;
+  private firstReadySeq: number | undefined;
   private commandHandler: ((command: Extract<ConnectorFrame, { t: "command" }>['command']) => void) | undefined;
 
   constructor(private readonly options: ConnectorClientOptions) {}
@@ -56,6 +59,15 @@ export class ConnectorClient {
 
   onCommand(handler: (command: Extract<ConnectorFrame, { t: "command" }>['command']) => void): void {
     this.commandHandler = handler;
+  }
+
+  sendResult(commandId: string, status: "accepted" | "rejected" | "done", detail?: string): void {
+    this.send({ t: "result", result: { commandId, status, ...(detail !== undefined ? { detail } : {}) } });
+  }
+
+  sendEvents(events: AgentEvent[]): void {
+    if (events.length === 0) return;
+    this.send({ t: "events", events });
   }
 
   private async run(): Promise<void> {
@@ -118,9 +130,11 @@ export class ConnectorClient {
     const frame = ConnectorFrameSchema.parse(JSON.parse(raw));
     if (frame.t === "ready") {
       this.nextSendSeq = frame.expectedAgentSeq;
+      if (this.firstReadySeq === undefined) this.firstReadySeq = frame.expectedAgentSeq;
       if (!this.firstReady) {
         this.firstReady = true;
         this.resolveFirstReady?.();
+        this.options.onReady?.(frame.expectedAgentSeq);
       }
       await this.flushEvents();
       if (!this.flushTimer) this.flushTimer = setInterval(() => void this.flushEvents(), 50);

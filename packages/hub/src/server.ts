@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
+import WebSocket from "ws";
 import { Client, Pool } from "pg";
 import { Registry, collectDefaultMetrics } from "prom-client";
 import { runner } from "node-pg-migrate";
@@ -13,6 +14,8 @@ import { createEventMetrics, EventPipeline } from "./event-pipeline.js";
 import { DashboardBroadcaster } from "./dashboard.js";
 import { PresenceTracker } from "./presence.js";
 import { startEventRetention } from "./jobs.js";
+import { CommandTracker } from "./commands.js";
+import { CommandSchema, type Command, type CommandResult } from "../../shared/src/schemas.js";
 
 interface ListenOptions {
   host?: string;
@@ -40,6 +43,17 @@ export function createHub(config: HubConfig) {
   const eventMetrics = createEventMetrics(registry);
   const dashboard = new DashboardBroadcaster(pool, eventMetrics);
   const eventPipeline = new EventPipeline(pool, eventMetrics, (event) => dashboard.publish(event));
+  const connectorSockets = new Map<string, WebSocket>();
+  const commandTracker = new CommandTracker({
+    sendCommand: async (agentId: string, command: Command): Promise<void> => {
+      const socket = connectorSockets.get(agentId);
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        throw new Error(`connector socket not open for agent ${agentId}`);
+      }
+      socket.send(JSON.stringify({ t: "command", command: CommandSchema.parse(command) }));
+    },
+    commandAckSeconds: eventMetrics.commandAckSeconds,
+  });
   const presence = new PresenceTracker(
     pool,
     eventMetrics,
@@ -52,7 +66,12 @@ export function createHub(config: HubConfig) {
   server.register(websocket, { options: { maxPayload: 1024 * 1024 } });
   server.register(
     (instance) => {
-      registerRoutes(instance, pool, sessionStore, lockoutStore, eventPipeline, dashboard, presence);
+      registerRoutes(instance, pool, sessionStore, lockoutStore, eventPipeline, dashboard, presence, commandTracker, {
+        connectorSockets,
+        onCommandResult: (agentId: string, result: CommandResult) => {
+          commandTracker.handleResult(agentId, result.commandId, result);
+        },
+      });
     },
     { prefix: "/v1" },
   );

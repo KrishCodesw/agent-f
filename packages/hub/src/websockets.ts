@@ -6,6 +6,7 @@ import {
   ConnectorEventsSchema,
   ConnectorFrameSchema,
   ConnectorHelloSchema,
+  type CommandResult,
 } from "../../shared/src/schemas.js";
 import { verifyCredential } from "./routes.js";
 import type { DashboardBroadcaster } from "./dashboard.js";
@@ -20,6 +21,8 @@ declare module "fastify" {
 
 type RoleGuard = (request: FastifyRequest, reply: FastifyReply) => Promise<void | unknown>;
 
+export type CommandResultHandler = (agentId: string, result: CommandResult) => void;
+
 export function registerWebSocketRoutes(
   server: FastifyInstance,
   pool: Pool,
@@ -27,6 +30,8 @@ export function registerWebSocketRoutes(
   dashboard: DashboardBroadcaster,
   presence: PresenceTracker,
   requireDashboardRole: RoleGuard,
+  connectorSockets: Map<string, WebSocket>,
+  onCommandResult: CommandResultHandler,
 ): void {
   server.get(
     "/connector",
@@ -45,7 +50,8 @@ export function registerWebSocketRoutes(
         request.agentId = credential.agentId;
       },
     },
-    (socket, request) => handleConnector(socket, request, pool, pipeline, presence),
+    (socket, request) =>
+      handleConnector(socket, request, pool, pipeline, presence, connectorSockets, onCommandResult),
   );
 
   server.get(
@@ -61,6 +67,8 @@ function handleConnector(
   pool: Pool,
   pipeline: EventPipeline,
   presence: PresenceTracker,
+  connectorSockets: Map<string, WebSocket>,
+  onCommandResult: CommandResultHandler,
 ): void {
   const agentId = request.agentId;
   const authorization = request.headers.authorization;
@@ -89,6 +97,7 @@ function handleConnector(
     clearTimeout(helloTimeout);
     if (heartbeat) clearInterval(heartbeat);
     pipeline.metrics.wsConnections.dec({ kind: "connector" });
+    connectorSockets.delete(agentId);
     if (lease) void presence.disconnect(lease).catch(() => undefined);
   };
 
@@ -154,6 +163,7 @@ function handleConnector(
           return;
         }
         lease = newLease;
+        connectorSockets.set(agentId, socket);
         const tokenHash = createHash("sha256").update(token).digest("hex");
         await pool.query("UPDATE credentials SET last_used_at = now() WHERE token_hash = $1", [tokenHash]);
         const expectedAgentSeq = await pipeline.expectedSequence(agentId);
@@ -180,6 +190,10 @@ function handleConnector(
     }
     if (frame.t === "ping") {
       socket.send(JSON.stringify({ t: "pong" }));
+      return;
+    }
+    if (frame.t === "result") {
+      onCommandResult(agentId, frame.result);
       return;
     }
     if (frame.t !== "events") return;
