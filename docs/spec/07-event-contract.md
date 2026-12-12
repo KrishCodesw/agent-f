@@ -18,6 +18,8 @@ type AgentEvent = {
 };
 ```
 
+The hub may create a `HubOfflineEvent` when a connector disconnects. It has the same fields, but `agentSeq` is `null`, `source` is `hub`, and its type is `agent.offline`. Hub-generated events do not change the producer's `agentSeq`.
+
 ### 7.2 Event types
 
 | Type | Payload fields | Producer |

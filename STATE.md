@@ -8,7 +8,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | S0 | Spike: verify SDK calls | done |
 | M0 | Foundation | done |
 | M1 | Contracts and auth | done |
-| M2 | Event pipeline | todo |
+| M2 | Event pipeline | in progress |
 | M3 | Commands and tasks | todo |
 | M4 | Dashboard | todo |
 | M5 | Claude Code adapter and runner | todo |
@@ -19,10 +19,10 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
-M1 done
+ M2 in progress (M1 done)
 
 ## Checkpoint
-M1 contracts and auth implemented; `scripts/verify` passes against real Postgres (auth integration tests: happy paths, 401/403 access matrix, lockout, CSRF failure, token shown once, revoked credential rejected; contract fixtures validate/fail as expected).
+M2 connector, event queue, WebSocket routes, presence, retention, and load emitter implemented; review fixes applied and `scripts/verify` passes. Real PostgreSQL integration and load acceptance remain blocked: `.env` is absent and local PostgreSQL is not listening.
 
 ## Decisions
 - Docker is deferred. Local PostgreSQL is used (DATABASE_URL and TEST_DATABASE_URL in .env, see docs/LOCAL.md). Compose and Docker files stay unchanged until M10.
@@ -54,6 +54,7 @@ M1 contracts and auth implemented; `scripts/verify` passes against real Postgres
 - Spec 14.6: "The runner image pins one version of the `opencode` CLI." → add the pinned version (observed 2.4.4) so contract tests run against a fixed version.
 - Spec 17.1 (integration): "one real OpenCode agent" → document that the OpenCode agent connects via Basic auth `opencode:${OPENCODE_PASSWORD}` to `opencode serve` on a free port 41000-41999, health checked at `/api/info`.
 - M1: allowed PORT/METRICS_PORT = 0 (ephemeral test ports) though schema default is min 1; session store is in-memory for M1 (persist in later milestone).
+- M2 (7.1/9.2/11.3): add HubOfflineEvent with source `hub` and `agentSeq: null`; dashboard events accept it; producer sequencing remains unchanged.
 
 ## Blocked
-Docker/PostgreSQL and `TEST_DATABASE_URL` are unavailable here; container/database acceptance and hosted CI remain unverified.
+Docker is deferred. `.env` is absent and local PostgreSQL is not running; PostgreSQL integration and 20-producer load acceptance remain unverified.

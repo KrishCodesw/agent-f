@@ -2,6 +2,7 @@ import { z } from "zod";
 import { describe, expect, it } from "vitest";
 import {
   AgentEventSchema,
+  HubOfflineEventSchema,
   AgentOnlinePayloadSchema,
   AgentOfflinePayloadSchema,
   AgentStatusPayloadSchema,
@@ -34,6 +35,14 @@ describe("contract fixtures", () => {
       AgentEventSchema,
       fixtures.agentEvent.valid,
       fixtures.agentEvent.invalid,
+    );
+  });
+
+  it("7.1 hub-generated offline event", () => {
+    roundTrip(
+      HubOfflineEventSchema,
+      fixtures.hubOfflineEvent.valid,
+      fixtures.hubOfflineEvent.invalid,
     );
   });
 
@@ -165,6 +174,8 @@ describe("contract fixtures", () => {
     expect(() => s.parse(fixtures.dashboardWelcome.invalid)).toThrow();
     expect(() => s.parse(fixtures.dashboardEvent.valid)).not.toThrow();
     expect(() => s.parse(fixtures.dashboardEvent.invalid)).toThrow();
+    expect(() => s.parse(fixtures.dashboardHubOfflineEvent.valid)).not.toThrow();
+    expect(() => s.parse(fixtures.dashboardHubOfflineEvent.invalid)).toThrow();
     expect(() => s.parse(fixtures.dashboardResync.valid)).not.toThrow();
     expect(() => s.parse(fixtures.dashboardResync.invalid)).toThrow();
     expect(() => s.parse(fixtures.dashboardPing.valid)).not.toThrow();
