@@ -12,18 +12,18 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M3 | Commands and tasks | done |
 | M4 | Dashboard | done |
 | M5 | Claude Code adapter and runner | done |
-| M6 | Approvals and policy | in progress |
+| M6 | Approvals and policy | done |
 | M7 | OpenCode adapter | todo |
 | M8 | MCP gateway | todo |
 | M9 | Voice | todo |
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
-M5 code is on `main`; M5 live acceptance is blocked by insufficient Anthropic credit. M6 is in progress.
+M5 code is on `main`; M5 live acceptance is blocked by insufficient Anthropic credit. M6 code and automated acceptance are complete.
 - M5 implements streaming, tool policy, session resume, interrupt, SDK event mapping, runner startup/reload, and fixtures. Compose hardening is deferred to M10 with Docker.
 - M6 implements hub-produced approval events, atomic decisions, TTL/restart expiry, acknowledged decision replay, synchronized policy updates, audit rows, REST endpoints, and the approval drawer.
 - M6 policy/schema and PostgreSQL integration checks pass. Full `scripts/verify` now passes typecheck, lint, tests, and build after restoring the lockfile-pinned dependencies.
-- M6 real Claude acceptance remains blocked by the unfunded Anthropic API account.
+- M6 live Claude acceptance is deferred until Claude API key integration. The automated integration coverage and `scripts/verify` pass.
 
 ## Spec deviations
 - M5 live acceptance (real run, interrupt timing, session resume) could not be verified: insufficient Anthropic credit; fixtures are schema-accurate approximations, not live recordings.
@@ -40,9 +40,10 @@ M5 code is on `main`; M5 live acceptance is blocked by insufficient Anthropic cr
 
 ## Decisions
 - M4 adds lucide-react for accessible dashboard control icons.
+- M6 closes with live Claude acceptance deferred until Claude API key integration, per user decision.
 - Docker is deferred; use local PostgreSQL (`DATABASE_URL`, `TEST_DATABASE_URL`, see `docs/LOCAL.md`). Compose and Docker files stay unchanged until M10.
 - M7 should spawn `opencode serve` and connect through `@opencode/client`, using the verified auth/health/interrupt calls above.
 - M1 uses argon2id, TOTP AES-256-GCM, secure session cookies, CSRF, login lockout, role-checked REST, hashed one-time credentials, audit rows, and `create-admin` TOTP URI.
 
 ## Blocked
-Docker runtime, live Claude acceptance, full Playwright acceptance, 30s network-cut recovery, and 20-producer load acceptance remain unverified.
+Docker runtime, live Claude acceptance for M5 and M6, full Playwright acceptance, 30s network-cut recovery, and 20-producer load acceptance remain unverified.
