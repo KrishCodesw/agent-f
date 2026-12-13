@@ -19,8 +19,15 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
- M5 implemented: ClaudeCodeAdapter (spec 10.2) with streaming prompt queue, canUseTool (ask denied with approvals_not_enabled until M6), session resume via `resume`, interrupt with 5s abort, SDK→event mapping exported as `mapSDKMessage`; runner/connector program entry (spec 10.4) reading agents.d/*.yaml or --config with SIGHUP reload, one adapter + socket per agent; contract fixtures + tests in packages/shared/fixtures/claude-code and packages/shared/test. `scripts/verify` PASS.
+ M5 done (M4, M3, M2, M1 done) on branch `m5-claude-code-adapter`, PR #8.
+ - ClaudeCodeAdapter per spec 10.2: streaming prompt queue; canUseTool policy (allow read tools Read/Glob/Grep/ListAgents, everything else ask→denied with approvals_not_enabled until M6); session resume via `resume` with sessionId persisted to `<outbox>.session` and restored on start; interrupt with query.interrupt() then abortController.abort() at 5s; SDK→event mapping exported as `mapSDKMessage` including message.chunk, message.final, tool.call, tool.result, task.finished; large payloads truncated to stay under the 64 KB sequencer limit.
+ - Runner/connector entry per spec 10.4: requires agentId explicitly (no name→id hash fallback); start_task acknowledged immediately after starting, SDK response read in background; one adapter + WebSocket per agent; SIGHUP reload tracks agents before connecting (connections start independently), replaces agents whose config changed, keeps agents whose file fails to parse, removes only when the file is gone; append failures swallowed.
+ - Contract fixtures + tests in packages/shared/fixtures/claude-code and packages/shared/test/claude-code-adapter.test.ts. `scripts/verify` PASS.
  Live/real-run acceptance NOT met: ANTHROPIC_API_KEY has insufficient credit (real Claude Code query returns "Credit balance is too low"), so real event streams and a real dashboard task run cannot be recorded or verified. Compose runner hardening (spec 12.3) deferred with Docker to M10 per existing decision.
+
+## Spec deviations
+ - M5 live acceptance (real run, interrupt timing, session resume) could not be verified: insufficient Anthropic credit; fixtures are schema-accurate approximations rather than live recordings per spec 17.1 contract level.
+ - M5 spec 10.4: agentId made required in agent config (documented YAML names the agent but the hub assigns a random id bound to the connector token); the connector requires agentId explicitly instead of deriving it from agentName.
 
 ## Checkpoint
 M2 connector, event queue, WebSocket routes, presence, retention, and load emitter implemented; review fixes applied and `scripts/verify` passes with local PostgreSQL. The remaining 20-producer load acceptance is for M10.
