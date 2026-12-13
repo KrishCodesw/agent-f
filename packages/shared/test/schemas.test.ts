@@ -20,6 +20,7 @@ import {
   ProblemJsonSchema,
   DashboardFrameSchema,
   ConnectorFrameSchema,
+  HubEventSchema,
 } from "../src/schemas.js";
 import { fixtures } from "../src/fixtures.js";
 
@@ -204,5 +205,47 @@ describe("contract fixtures", () => {
     expect(() => s.parse(fixtures.connectorPing.invalid)).toThrow();
     expect(() => s.parse(fixtures.connectorPong.valid)).not.toThrow();
     expect(() => s.parse(fixtures.connectorPong.invalid)).toThrow();
+    const approval = {
+      t: "approval_request",
+      request: {
+        approvalId: "f47ac10b-58cc-4372-a567-0e02b2c3d480",
+        taskId: null,
+        tool: "Bash",
+        input: { command: "ls" },
+        reason: "operator decision required",
+        expiresAt: new Date().toISOString(),
+      },
+    };
+    expect(() => ConnectorFrameSchema.parse(approval)).not.toThrow();
+    expect(() => ConnectorFrameSchema.parse({ t: "policies", policies: [
+      { agentId: null, toolPattern: "Read", decision: "allow", priority: 10 },
+    ] })).not.toThrow();
+    expect(() => ConnectorFrameSchema.parse({ ...approval, request: { ...approval.request, taskId: "bad" } })).toThrow();
+  });
+
+  it("7.2 hub approval events", () => {
+    const envelope = {
+      schemaVersion: 1,
+      eventId: "f47ac10b-58cc-4372-a567-0e02b2c3d481",
+      agentId: "f47ac10b-58cc-4372-a567-0e02b2c3d480",
+      agentSeq: null,
+      source: "hub",
+      sessionId: null,
+      taskId: null,
+      ts: new Date().toISOString(),
+    };
+    expect(() => HubEventSchema.parse({
+      ...envelope,
+      type: "approval.requested",
+      payload: {
+        approvalId: "f47ac10b-58cc-4372-a567-0e02b2c3d482",
+        tool: "Bash", input: {}, reason: "needs approval", expiresAt: new Date().toISOString(),
+      },
+    })).not.toThrow();
+    expect(() => HubEventSchema.parse({
+      ...envelope,
+      type: "approval.decided",
+      payload: { approvalId: "f47ac10b-58cc-4372-a567-0e02b2c3d482", decision: "denied", decidedBy: null },
+    })).not.toThrow();
   });
 });

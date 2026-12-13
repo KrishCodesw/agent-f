@@ -3,7 +3,7 @@ import WebSocket from "ws";
 import {
   AgentEventSchema,
   DashboardFrameSchema,
-  HubOfflineEventSchema,
+  HubEventSchema,
 } from "../../shared/src/schemas.js";
 import type { EventMetrics, StoredEvent } from "./event-pipeline.js";
 
@@ -153,7 +153,7 @@ export class DashboardBroadcaster {
       payload: row.payload,
     };
     const parsedEvent = row.source === "hub"
-      ? HubOfflineEventSchema.parse(event)
+      ? HubEventSchema.parse(event)
       : AgentEventSchema.parse(event);
     return { seq: Number(row.seq), event: parsedEvent, committedAt: 0 };
   }

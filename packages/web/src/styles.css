@@ -1096,3 +1096,16 @@ button:disabled {
   .modal-backdrop { align-items: end; padding: 0; }
   .token-modal { width: 100%; border-radius: 10px 10px 0 0; padding: 24px 20px 30px; }
 }
+.approval-queue { position: relative; z-index: 20; display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.approval-queue-toggle { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); padding: 8px 12px; color: var(--ink); font-size: 12px; font-weight: 650; }
+.approval-queue-panel { position: absolute; top: 42px; right: 0; width: min(540px, calc(100vw - 32px)); max-height: min(70vh, 680px); overflow: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); padding: 18px; box-shadow: 0 18px 48px rgb(27 41 35 / 18%); }
+.approval-item { display: grid; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.approval-item p { margin: 6px 0; color: var(--muted); font-size: 13px; }
+.approval-item pre { max-height: 180px; overflow: auto; border-radius: 8px; background: var(--paper-soft); padding: 10px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-item small { color: var(--muted); }
+.approval-actions { display: flex; align-items: center; gap: 10px; }
+.approval-notice { color: var(--red); font-size: 13px; }
+.approval-item details summary { cursor: pointer; color: var(--teal); font-size: 12px; font-weight: 650; }
+.approval-history { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.approval-history h3 { margin: 0 0 8px; font-size: 13px; }
+.approval-history p { margin: 6px 0; color: var(--muted); font-size: 12px; }

@@ -22,8 +22,8 @@ import X from "lucide-react/icons/x";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react";
 import {
   DashboardFrameSchema,
-  type AgentEvent,
   type DashboardFrame,
+  type HubEvent,
 } from "../../shared/src/schemas.js";
 
 type Role = "admin" | "operator" | "viewer";
@@ -68,6 +68,22 @@ interface Policy {
   priority: number;
 }
 
+interface Approval {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  task_id: string | null;
+  tool_name: string;
+  input: unknown;
+  reason: string | null;
+  state: "pending" | "approved" | "denied" | "expired";
+  requested_at: string;
+  expires_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+  decided_by_email: string | null;
+}
+
 interface AuditEntry {
   id: string | number;
   ts: string;
@@ -80,18 +96,7 @@ interface AuditEntry {
 
 interface DashboardEvent {
   seq: number;
-  event: AgentEvent | {
-    schemaVersion: 1;
-    eventId: string;
-    agentId: string;
-    agentSeq: null;
-    source: "hub";
-    sessionId: string | null;
-    taskId: string | null;
-    type: "agent.offline";
-    ts: string;
-    payload: { reason: string };
-  };
+  event: HubEvent;
 }
 
 interface Problem {
@@ -146,6 +151,14 @@ function displayTime(value: string | null): string {
 function formatCost(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "--";
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(value);
+}
+
+function countdown(expiresAt: string, now: number): string {
+  const remaining = Math.ceil((new Date(expiresAt).getTime() - now) / 1000);
+  if (remaining <= 0) return "Expired; waiting for hub update";
+  const minutes = Math.floor(remaining / 60);
+  const seconds = String(remaining % 60).padStart(2, "0");
+  return `Decision due in ${minutes}:${seconds}`;
 }
 
 function shortKind(value: string): string {
@@ -378,6 +391,7 @@ function App() {
         </header>
 
         {appError && <div className="app-alert" role="alert"><CircleAlert size={16} />{appError}<button onClick={() => setAppError("")} aria-label="Dismiss alert"><X size={15} /></button></div>}
+        <ApprovalQueue csrfToken={csrfToken} canDecide={operator.role !== "viewer"} />
 
         {page === "admin" && canAdmin ? (
           <AdminPage agents={agents} csrfToken={csrfToken} onChanged={reloadAgents} />
@@ -395,6 +409,82 @@ function App() {
         )}
       </main>
     </div>
+  );
+}
+
+function ApprovalQueue({ csrfToken, canDecide }: { csrfToken: string; canDecide: boolean }) {
+  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [recentDecisions, setRecentDecisions] = useState<Approval[]>([]);
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const refresh = async (): Promise<void> => {
+    const [pending, resolved] = await Promise.all([
+      api<{ approvals: Approval[] }>("/approvals?state=pending"),
+      api<{ approvals: Approval[] }>("/approvals?state=resolved"),
+    ]);
+    setApprovals(pending.approvals);
+    setRecentDecisions(resolved.approvals);
+  };
+
+  useEffect(() => {
+    const load = (): void => { void refresh().catch(() => undefined); };
+    load();
+    const timer = window.setInterval(load, 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+
+  const decide = async (approval: Approval, decision: "approved" | "denied"): Promise<void> => {
+    setBusyId(approval.id);
+    setNotice("");
+    try {
+      await api(`/approvals/${approval.id}/decision`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ decision }),
+      });
+      await refresh();
+    } catch (error) {
+      setNotice(error instanceof ApiError && error.status === 409
+        ? "Already decided. The approval queue has been refreshed."
+        : error instanceof Error ? error.message : "Unable to decide approval");
+      await refresh().catch(() => undefined);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="approval-queue" aria-label="Approval queue">
+      <button className="approval-queue-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <Shield size={15} /> Approvals <span className="section-count">{approvals.length}</span>
+      </button>
+      <span className="sr-only" role="status" aria-live="polite">{approvals.length === 1 ? "1 pending approval" : `${approvals.length} pending approvals`}</span>
+      {open && <div className="approval-queue-panel">
+        <div className="admin-section-heading"><div><span className="eyebrow">OPERATOR ACTION</span><h2>Approval queue</h2></div><button className="icon-button" onClick={() => setOpen(false)} aria-label="Close approvals"><X size={15} /></button></div>
+        {notice && <p role="alert" className="approval-notice">{notice}</p>}
+        {approvals.length === 0 ? <p className="page-subtitle">No pending approvals.</p> : approvals.map((approval) => (
+          <article className="approval-item" key={approval.id}>
+            <div><strong>{approval.agent_name} · {approval.tool_name}</strong><p>{approval.reason ?? "This tool call needs approval."}</p><details><summary>Tool input</summary><pre>{JSON.stringify(approval.input, null, 2)}</pre></details><small>{countdown(approval.expires_at, now)}</small></div>
+            {canDecide && <div className="approval-actions"><button className="primary-button" disabled={busyId !== null} onClick={() => void decide(approval, "approved")}><Check size={14} /> Approve</button><button className="text-button text-danger" disabled={busyId !== null} onClick={() => void decide(approval, "denied")}>Deny</button></div>}
+          </article>
+        ))}
+        {recentDecisions.length > 0 && <section className="approval-history" aria-label="Recent approval decisions">
+          <h3>Recent decisions</h3>
+          {recentDecisions.slice(0, 5).map((approval) => <p key={approval.id}>
+            <strong>{approval.agent_name} · {approval.tool_name}</strong> {approval.state} by {approval.decided_by_email ?? "System"}
+          </p>)}
+        </section>}
+      </div>}
+    </section>
   );
 }
 

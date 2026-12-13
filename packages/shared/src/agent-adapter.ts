@@ -6,7 +6,7 @@ export interface AgentAdapter {
   startTask(taskId: string, prompt: string): Promise<void>;
   sendMessage(text: string): Promise<void>;
   interrupt(taskId: string): Promise<void>;
-  decide(approvalId: string, decision: "approved" | "denied"): Promise<void>;
+  decide(approvalId: string, decision: "approved" | "denied", decidedBy?: string | null): Promise<void>;
   stop(): Promise<void>;
   onEvent(handler: (event: Omit<AgentEvent, "agentSeq">) => void): void;
   onApprovalRequest(

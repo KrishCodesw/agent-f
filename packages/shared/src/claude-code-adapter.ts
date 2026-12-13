@@ -1,17 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { type AgentEvent } from "./schemas.js";
 import type { AgentAdapter } from "./agent-adapter.js";
+import { PolicyEngine, type ToolPolicy } from "./policy-engine.js";
 import { query, type SDKMessage, type SDKResultSuccess, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 export type { SDKMessage };
 
 const NO_API_KEY = "no_api_key";
-const APPROVALS_NOT_ENABLED = "approvals_not_enabled";
-
-// Read-only tools that are auto-allowed until M6. Anything else requires an
-// approval decision; until M6 approvals are not enabled so `ask` is denied.
-const ALLOWED_TOOLS = new Set(["Read", "Glob", "Grep", "ListAgents"]);
-
 // Long text is truncated so emitted events stay under the sequencer's
 // 64 KB payload limit (spec 7 / sequencer.ts).
 const MAX_TEXT_CHARS = 4096;
@@ -23,6 +18,12 @@ function now(): string {
 function truncateText(text: string): { text: string; truncated: boolean } {
   if (text.length <= MAX_TEXT_CHARS) return { text, truncated: false };
   return { text: text.slice(0, MAX_TEXT_CHARS), truncated: true };
+}
+
+function previewApprovalInput(input: Record<string, unknown>): unknown {
+  const serialized = JSON.stringify(input);
+  if (serialized.length <= 8_000) return input;
+  return { preview: serialized.slice(0, 8_000), truncated: true };
 }
 
 function makeEvent(agentId: string, taskId: string | null, type: string, payload: Record<string, unknown>): Omit<AgentEvent, "agentSeq"> {
@@ -109,7 +110,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly workspace: string;
   private readonly model: string;
   private readonly sessionIdFile: string | undefined;
-  private approvalRequestHandler: ((request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">) | undefined;
+  private approvalRequestHandler: ((request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }, taskId?: string) => Promise<"approved" | "denied">) | undefined;
   private readonly eventHandlers = new Array<(event: Omit<AgentEvent, "agentSeq">) => void>();
   private query: ReturnType<typeof query> | undefined;
   private abortController: AbortController | undefined;
@@ -118,6 +119,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private started = false;
   private offline = false;
   private offlineReason = "";
+  private readonly policyEngine = new PolicyEngine();
 
   constructor(
     agentId: string,
@@ -125,7 +127,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       workspace: string;
       model: string;
       sessionIdFile?: string;
-      onApprovalRequest?: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">;
+      onApprovalRequest?: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }, taskId?: string) => Promise<"approved" | "denied">;
     },
   ) {
     this.agentId = agentId;
@@ -175,7 +177,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       model: this.model,
       abortController: this.abortController,
       canUseTool: async (toolName: string, input: Record<string, unknown>) => {
-        return this.canUseTool(toolName, input);
+        return this.canUseTool(toolName, input, taskId);
       },
     };
     if (this.sessionId) options.resume = this.sessionId;
@@ -228,10 +230,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     }
   }
 
-  async decide(approvalId: string, decision: "approved" | "denied"): Promise<void> {
-    // Until M6, approvals are not enabled; no approval requests are issued.
+  async decide(approvalId: string, decision: "approved" | "denied", decidedBy: string | null = null): Promise<void> {
     void approvalId;
     void decision;
+    void decidedBy;
+  }
+
+  setPolicies(policies: ToolPolicy[]): void {
+    this.policyEngine.replace(policies);
   }
 
   async stop(): Promise<void> {
@@ -251,7 +257,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.eventHandlers.push(handler);
   }
 
-  onApprovalRequest(handler: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">): void {
+  onApprovalRequest(handler: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }, taskId?: string) => Promise<"approved" | "denied">): void {
     this.approvalRequestHandler = handler;
   }
 
@@ -261,19 +267,29 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     }
   }
 
-  private canUseTool(toolName: string, input: Record<string, unknown>): { behavior: "allow"; updatedInput?: Record<string, unknown> } | { behavior: "deny"; message: string } {
-    const decision = this.evaluatePolicy(toolName, input);
-    if (decision.kind === "allow") return { behavior: "allow", updatedInput: input };
-    if (decision.kind === "deny") return { behavior: "deny", message: decision.message };
-    // Until M6, an `ask` decision is denied with approvals_not_enabled.
-    return { behavior: "deny", message: APPROVALS_NOT_ENABLED };
-  }
-
-  private evaluatePolicy(toolName: string, input: Record<string, unknown>): { kind: "allow" } | { kind: "deny"; message: string } | { kind: "ask" } {
-    void input;
-    if (ALLOWED_TOOLS.has(toolName)) return { kind: "allow" };
-    // Anything not on the allow list requires approval (ask).
-    return { kind: "ask" };
+  private async canUseTool(toolName: string, input: Record<string, unknown>, taskId: string): Promise<{ behavior: "allow"; updatedInput?: Record<string, unknown> } | { behavior: "deny"; message: string }> {
+    const decision = this.policyEngine.evaluate(this.agentId, toolName);
+    if (decision === "allow") return { behavior: "allow", updatedInput: input };
+    if (decision === "deny") return { behavior: "deny", message: "Denied by policy" };
+    if (!this.approvalRequestHandler) return { behavior: "deny", message: "Approval service unavailable" };
+    const approvalId = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 600_000).toISOString();
+    const request = {
+      approvalId,
+      tool: toolName,
+      input: previewApprovalInput(input),
+      reason: "Tool call requires operator approval",
+      expiresAt,
+    };
+    let decisionResult: "approved" | "denied";
+    try {
+      decisionResult = await this.approvalRequestHandler(request, taskId);
+    } catch {
+      decisionResult = "denied";
+    }
+    return decisionResult === "approved"
+      ? { behavior: "allow", updatedInput: input }
+      : { behavior: "deny", message: "Denied by operator" };
   }
 
   private handleMessage(message: SDKMessage, taskId: string): void {
@@ -283,10 +299,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (message.type === "result") {
       const result = message as SDKResultSuccess;
       if (result.session_id) {
-        this.sessionId = result.session_id;
+        const sessionId = result.session_id;
+        this.sessionId = sessionId;
         // Persist the session id so it survives a runner restart (spec 10.2 item 4).
         if (this.sessionIdFile) {
-          void writeFile(this.sessionIdFile, this.sessionId).catch(() => undefined);
+          void writeFile(this.sessionIdFile, sessionId).catch(() => undefined);
         }
       }
     }

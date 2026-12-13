@@ -21,6 +21,7 @@ import type { PresenceTracker } from "./presence.js";
 import type { CommandTracker } from "./commands.js";
 import type WebSocket from "ws";
 import type { Command, CommandResult } from "../../shared/src/schemas.js";
+import { sendApprovalDecision } from "./approval-commands.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -471,8 +472,13 @@ export function registerRoutes(
       }
 
       const client = await pool.connect();
+      let transactionOpen = false;
+      let policyLock = false;
       try {
+        await client.query("SELECT pg_advisory_lock($1)", [1095193936]);
+        policyLock = true;
         await client.query("BEGIN");
+        transactionOpen = true;
         await client.query("DELETE FROM policies");
         for (const policy of parsed.data.policies) {
           await client.query(
@@ -482,16 +488,89 @@ export function registerRoutes(
           );
         }
         await client.query("COMMIT");
+        transactionOpen = false;
+        await client.query(
+          `INSERT INTO audit_log (actor_kind, actor_id, action, target, detail)
+           VALUES ('operator', $1, 'policies_replace', NULL, $2)`,
+          [request.operator!.id, JSON.stringify({ count: parsed.data.policies.length })],
+        );
+        const livePolicies = await client.query(
+          `SELECT agent_id AS "agentId", tool_pattern AS "toolPattern", decision, priority FROM policies ORDER BY priority`,
+        );
+        for (const [agentId, socket] of sockets.connectorSockets) {
+          const applicable = livePolicies.rows.filter((policy) => policy.agentId === null || policy.agentId === agentId);
+          if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ t: "policies", policies: applicable }));
+        }
       } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
+        if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
         throw error;
       } finally {
+        if (policyLock) await client.query("SELECT pg_advisory_unlock($1)", [1095193936]).catch(() => undefined);
         client.release();
       }
-      await auditLog(pool, "operator", "policies_replace", undefined, {
-        count: parsed.data.policies.length,
-      }, request.operator!.id);
       reply.send({ ok: true });
+    },
+  );
+
+  server.get<{ Querystring: { state?: string } }>(
+    "/approvals",
+    { preHandler: [requireRole(["admin", "operator", "viewer"])] },
+    async (request, reply) => {
+      const parsed = z.object({ state: z.enum(["pending", "approved", "denied", "expired", "resolved"]).default("pending") }).safeParse(request.query);
+      if (!parsed.success) {
+        reply.code(400).send(problem("invalid_request", "Invalid approval state", 400));
+        return;
+      }
+      const resolved = parsed.data.state === "resolved";
+      const result = await pool.query(
+        `SELECT approval.id, approval.agent_id, agent.name AS agent_name, approval.task_id,
+                approval.tool_name, approval.input, approval.reason, approval.state,
+                approval.requested_at, approval.expires_at, approval.decided_at,
+                approval.decided_by, decider.email AS decided_by_email
+         FROM approvals AS approval JOIN agents AS agent ON agent.id = approval.agent_id
+         LEFT JOIN operators AS decider ON decider.id = approval.decided_by
+         WHERE ${resolved ? "approval.state <> 'pending'" : "approval.state = $1"}
+         ORDER BY COALESCE(approval.decided_at, approval.requested_at) DESC
+         ${resolved ? "LIMIT 20" : ""}`,
+        resolved ? [] : [parsed.data.state],
+      );
+      reply.send({ approvals: result.rows });
+    },
+  );
+
+  server.post<{ Params: { id: string }; Body: { decision?: unknown } }>(
+    "/approvals/:id/decision",
+    { preHandler: [requireRole(["admin", "operator"]), requireCsrf] },
+    async (request, reply) => {
+      const parsed = z.object({ decision: z.enum(["approved", "denied"]) }).safeParse(request.body);
+      const approvalId = z.string().uuid().safeParse(request.params.id);
+      if (!parsed.success || !approvalId.success) {
+        reply.code(400).send(problem("invalid_request", "A valid decision and approval id are required", 400));
+        return;
+      }
+      const updated = await pool.query<{ id: string; agent_id: string; task_id: string | null }>(
+        `UPDATE approvals SET state = $2, decided_at = now(), decided_by = $3
+         WHERE id = $1 AND state = 'pending' AND expires_at > now()
+         RETURNING id, agent_id, task_id`,
+        [approvalId.data, parsed.data.decision, request.operator!.id],
+      );
+      const approval = updated.rows[0];
+      if (!approval) {
+        reply.code(409).send(problem("approval_decided", "Approval is no longer pending", 409));
+        return;
+      }
+      await auditLog(pool, "operator", "approval_decide", approval.id, {
+        decision: parsed.data.decision,
+        agent_id: approval.agent_id,
+      }, request.operator!.id);
+      await eventPipeline.recordApprovalDecided(approval.agent_id, approval.task_id, {
+        approvalId: approval.id,
+        decision: parsed.data.decision,
+        decidedBy: request.operator!.id,
+      });
+      const socket = sockets.connectorSockets.get(approval.agent_id);
+      if (socket) await sendApprovalDecision(pool, socket, approval.agent_id, approval.id, parsed.data.decision, request.operator!.id);
+      reply.send({ id: approval.id, state: parsed.data.decision });
     },
   );
 

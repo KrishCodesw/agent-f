@@ -45,7 +45,17 @@ export const HubOfflineEventSchema = z.object({
 });
 
 export type HubOfflineEvent = z.infer<typeof HubOfflineEventSchema>;
-export type HubEvent = AgentEvent | HubOfflineEvent;
+
+const HubApprovalEnvelope = z.object({
+  schemaVersion: z.literal(1),
+  eventId: z.string().uuid(),
+  agentId: z.string().uuid(),
+  agentSeq: z.null(),
+  source: z.literal("hub"),
+  sessionId: z.string().nullable(),
+  taskId: z.string().uuid().nullable(),
+  ts: z.string().datetime(),
+});
 
 export const AgentStatusPayloadSchema = z.object({
   state: z.string(),
@@ -99,9 +109,26 @@ export type ApprovalRequestedPayload = z.infer<typeof ApprovalRequestedPayloadSc
 export const ApprovalDecidedPayloadSchema = z.object({
   approvalId: z.string().uuid(),
   decision: z.enum(["approved", "denied"]),
-  decidedBy: z.string().uuid(),
+  decidedBy: z.string().uuid().nullable(),
 });
 export type ApprovalDecidedPayload = z.infer<typeof ApprovalDecidedPayloadSchema>;
+
+export const HubApprovalRequestedEventSchema = HubApprovalEnvelope.extend({
+  type: z.literal("approval.requested"),
+  payload: ApprovalRequestedPayloadSchema,
+});
+export const HubApprovalDecidedEventSchema = HubApprovalEnvelope.extend({
+  type: z.literal("approval.decided"),
+  payload: ApprovalDecidedPayloadSchema,
+});
+export const HubEventSchema = z.union([
+  HubOfflineEventSchema,
+  HubApprovalRequestedEventSchema,
+  HubApprovalDecidedEventSchema,
+]);
+export type HubApprovalRequestedEvent = z.infer<typeof HubApprovalRequestedEventSchema>;
+export type HubApprovalDecidedEvent = z.infer<typeof HubApprovalDecidedEventSchema>;
+export type HubEvent = AgentEvent | z.infer<typeof HubEventSchema>;
 
 export const TaskFinishedPayloadSchema = z.object({
   outcome: z.enum(["succeeded", "failed", "cancelled"]),
@@ -180,7 +207,7 @@ export const DashboardWelcomeSchema = z.object({
 export const DashboardEventSchema = z.object({
   t: z.literal("event"),
   seq: z.number().int().nonnegative(),
-  event: z.union([AgentEventSchema, HubOfflineEventSchema]),
+  event: z.union([AgentEventSchema, HubEventSchema]),
 });
 
 export const DashboardResyncSchema = z.object({
@@ -235,6 +262,21 @@ export const ConnectorCommandSchema = z.object({
   command: CommandSchema,
 });
 
+export const ConnectorApprovalRequestSchema = z.object({
+  t: z.literal("approval_request"),
+  request: ApprovalRequestedPayloadSchema.extend({ taskId: z.string().uuid().nullable() }),
+});
+
+export const ConnectorPoliciesSchema = z.object({
+  t: z.literal("policies"),
+  policies: z.array(z.object({
+    agentId: z.string().uuid().nullable(),
+    toolPattern: z.string().min(1).max(255),
+    decision: z.enum(["allow", "ask", "deny"]),
+    priority: z.number().int().min(0).max(10_000),
+  })).max(1_000),
+});
+
 export const ConnectorResultSchema = z.object({
   t: z.literal("result"),
   result: CommandResultSchema,
@@ -255,6 +297,8 @@ export const ConnectorFrameSchema = z.discriminatedUnion("t", [
   ConnectorEventsSchema,
   ConnectorAckSchema,
   ConnectorCommandSchema,
+  ConnectorApprovalRequestSchema,
+  ConnectorPoliciesSchema,
   ConnectorResultSchema,
   ConnectorRejectSchema,
   ConnectorPingSchema,

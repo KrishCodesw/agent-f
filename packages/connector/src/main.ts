@@ -73,7 +73,10 @@ async function createRunningAgent(config: AgentConfig): Promise<RunningAgent> {
     kind: config.kind,
     capabilities: ["filesystem", "bash", "mcp"],
     sequencer,
+    onPolicies: (policies) => adapter.setPolicies(policies),
   });
+
+  adapter.onApprovalRequest((request, taskId) => client.requestApproval({ ...request, taskId: taskId ?? null }));
 
   adapter.onEvent((event) => {
     void sequencer.append([event]).catch(() => {
@@ -95,7 +98,11 @@ async function createRunningAgent(config: AgentConfig): Promise<RunningAgent> {
       } else if (command.type === "interrupt") {
         await adapter.interrupt(command.payload.taskId as string);
       } else if (command.type === "approval_decision") {
-        await adapter.decide(command.payload.approvalId as string, command.payload.decision as "approved" | "denied");
+        await adapter.decide(
+          command.payload.approvalId as string,
+          command.payload.decision as "approved" | "denied",
+          typeof command.payload.decidedBy === "string" ? command.payload.decidedBy : null,
+        );
       } else if (command.type === "stop_session") {
         await adapter.stop();
       }
