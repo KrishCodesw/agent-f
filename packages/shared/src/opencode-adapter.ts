@@ -1,7 +1,7 @@
 import { createServer } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import type { AgentEvent } from "./schemas.js";
+import type { AgentEvent, ApprovalRequestedPayload } from "./schemas.js";
 import type { AgentAdapter } from "./agent-adapter.js";
 import {
   OpenCode,
@@ -13,6 +13,8 @@ import {
   type SessionToolSuccess,
   type SessionToolFailed,
 } from "@opencode/client";
+
+export type { OpenCodeEvent };
 
 // OpenCode 2.x (verified in the S0 spike). The exact spec updates are recorded
 // as deviations in STATE.md:
@@ -49,6 +51,21 @@ function truncateText(text: string): { text: string; truncated: boolean } {
   const MAX_TEXT_CHARS = 4096;
   if (text.length <= MAX_TEXT_CHARS) return { text, truncated: false };
   return { text: text.slice(0, MAX_TEXT_CHARS), truncated: true };
+}
+
+function contentToText(content: unknown): string {
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && "text" in part) {
+          return String((part as { text?: unknown }).text ?? "");
+        }
+        return String(part);
+      })
+      .join("");
+  }
+  return String(content ?? "");
 }
 
 function makeEvent(agentId: string, taskId: string | null, type: string, payload: Record<string, unknown>): Omit<AgentEvent, "agentSeq"> {
@@ -140,7 +157,7 @@ export function mapOpenCodeEvent(agentId: string, taskId: string | null, event: 
     }
     case "session.tool.success": {
       const data = (event as SessionToolSuccess).data;
-      const output = Array.isArray(data.content) ? data.content.map(String).join("") : String(data.content ?? "");
+      const output = contentToText(data.content);
       const { text, truncated } = truncateText(output);
       events.push(makeEvent(agentId, taskId, "tool.result", {
         callId: data.id,
@@ -191,7 +208,7 @@ export function mapOpenCodeEvent(agentId: string, taskId: string | null, event: 
 export class OpenCodeAdapter implements AgentAdapter {
   readonly agentId: string;
   private readonly workspace: string;
-  private approvalRequestHandler: ((request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">) | undefined;
+  private approvalRequestHandler: ((request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">) | undefined;
   private readonly eventHandlers = new Array<(event: Omit<AgentEvent, "agentSeq">) => void>();
   private child: ChildProcess | undefined;
   private client: ReturnType<typeof OpenCode.make> | undefined;
@@ -206,7 +223,7 @@ export class OpenCodeAdapter implements AgentAdapter {
     agentId: string,
     opts: {
       workspace: string;
-      onApprovalRequest?: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">;
+      onApprovalRequest?: (request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">;
     },
   ) {
     this.agentId = agentId;
@@ -351,7 +368,7 @@ export class OpenCodeAdapter implements AgentAdapter {
     this.eventHandlers.push(handler);
   }
 
-  onApprovalRequest(handler: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">): void {
+  onApprovalRequest(handler: (request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">): void {
     this.approvalRequestHandler = handler;
   }
 
@@ -408,7 +425,7 @@ export class OpenCodeAdapter implements AgentAdapter {
 
     let decision: "approved" | "denied";
     try {
-      decision = await this.approvalRequestHandler?.(request) ?? "denied";
+      decision = await this.approvalRequestHandler?.(request, this.currentTaskId ?? null) ?? "denied";
     } catch {
       decision = "denied";
     }

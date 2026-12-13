@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { type AgentEvent } from "./schemas.js";
+import { type AgentEvent, type ApprovalRequestedPayload } from "./schemas.js";
 import type { AgentAdapter } from "./agent-adapter.js";
 import { PolicyEngine, type ToolPolicy } from "./policy-engine.js";
 import { query, type SDKMessage, type SDKResultSuccess, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -110,7 +110,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly workspace: string;
   private readonly model: string;
   private readonly sessionIdFile: string | undefined;
-  private approvalRequestHandler: ((request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }, taskId?: string) => Promise<"approved" | "denied">) | undefined;
+  private approvalRequestHandler: ((request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">) | undefined;
   private readonly eventHandlers = new Array<(event: Omit<AgentEvent, "agentSeq">) => void>();
   private query: ReturnType<typeof query> | undefined;
   private abortController: AbortController | undefined;
@@ -127,7 +127,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       workspace: string;
       model: string;
       sessionIdFile?: string;
-      onApprovalRequest?: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }, taskId?: string) => Promise<"approved" | "denied">;
+      onApprovalRequest?: (request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">;
     },
   ) {
     this.agentId = agentId;
@@ -257,7 +257,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.eventHandlers.push(handler);
   }
 
-  onApprovalRequest(handler: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }, taskId?: string) => Promise<"approved" | "denied">): void {
+  onApprovalRequest(handler: (request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">): void {
     this.approvalRequestHandler = handler;
   }
 

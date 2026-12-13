@@ -2,6 +2,7 @@ import type { AgentEvent, ApprovalRequestedPayload } from "../../shared/src/sche
 import type { AgentAdapter } from "../../shared/src/agent-adapter.js";
 import type { ConnectorClient } from "../src/client.js";
 import type { Sequencer } from "../src/sequencer.js";
+import type { ToolPolicy } from "../../shared/src/policy-engine.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -25,7 +26,7 @@ export class EchoAdapter implements AgentAdapter {
     return this.startInvocations;
   }
   private eventHandlers: Array<(event: Omit<AgentEvent, "agentSeq">) => void> = [];
-  private approvalHandler: ((request: ApprovalRequestedPayload) => Promise<"approved" | "denied">) | undefined;
+  private approvalHandler: ((request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">) | undefined;
 
   constructor(agentId: string, client: ConnectorClient, sequencer: Sequencer) {
     this.agentId = agentId;
@@ -108,6 +109,11 @@ export class EchoAdapter implements AgentAdapter {
     // EchoAdapter never emits approval requests; this is a no-op.
   }
 
+  setPolicies(_policies: ToolPolicy[]): void {
+    // EchoAdapter has no tool policy enforcement; this is a no-op.
+    void _policies;
+  }
+
   async stop(): Promise<void> {
     this.running = false;
   }
@@ -117,7 +123,7 @@ export class EchoAdapter implements AgentAdapter {
   }
 
   onApprovalRequest(
-    handler: (request: ApprovalRequestedPayload) => Promise<"approved" | "denied">,
+    handler: (request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">,
   ): void {
     this.approvalHandler = handler;
   }
