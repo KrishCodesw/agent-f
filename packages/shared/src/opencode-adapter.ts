@@ -1,0 +1,419 @@
+import { createServer } from "node:net";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import type { AgentEvent } from "./schemas.js";
+import type { AgentAdapter } from "./agent-adapter.js";
+import {
+  OpenCode,
+  type OpenCodeEvent,
+  type PermissionAsked,
+  type SessionTextDelta,
+  type SessionTextEnded,
+  type SessionToolCalled,
+  type SessionToolSuccess,
+  type SessionToolFailed,
+  type SessionIdle,
+} from "@opencode/client";
+
+// OpenCode 2.x (verified in the S0 spike). The exact spec updates are recorded
+// as deviations in STATE.md:
+//   env var: OPENCODE_PASSWORD (not OPENCODE_SERVER_PASSWORD)
+//   health:  GET /api/info (not /api/health)
+//   auth:    Basic "opencode:<password>" (not bearer)
+//   interrupt: session.interrupt (not session.abort)
+//   client:  @opencode/client OpenCode.make (network client vs the serve process)
+const OPENCODE_PORT_MIN = 41000;
+const OPENCODE_PORT_MAX = 41999;
+const SERVER_START_TIMEOUT_MS = 20_000;
+
+function tryPort(port: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.unref();
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(port));
+    });
+    server.on("error", () => resolve(null));
+  });
+}
+
+async function findFreePort(): Promise<number> {
+  for (let port = OPENCODE_PORT_MIN; port <= OPENCODE_PORT_MAX; port += 1) {
+    const chosen = await tryPort(port);
+    if (chosen !== null) return chosen;
+  }
+  throw new Error(`no free port in range ${OPENCODE_PORT_MIN}-${OPENCODE_PORT_MAX}`);
+}
+const HEALTH_POLL_INTERVAL_MS = 500;
+const APPROVAL_TTL_MS = 600_000; // 10 minutes (spec 11.4 item 1)
+
+const EVENT_TYPES = [
+  "session.text.started",
+  "session.text.delta",
+  "session.text.ended",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.idle",
+  "session.execution.started",
+  "session.execution.failed",
+  "permission.asked",
+  "permission.replied",
+] as const;
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function truncateText(text: string): { text: string; truncated: boolean } {
+  const MAX_TEXT_CHARS = 4096;
+  if (text.length <= MAX_TEXT_CHARS) return { text, truncated: false };
+  return { text: text.slice(0, MAX_TEXT_CHARS), truncated: true };
+}
+
+function makeEvent(agentId: string, taskId: string | null, type: string, payload: Record<string, unknown>): Omit<AgentEvent, "agentSeq"> {
+  return {
+    schemaVersion: 1,
+    eventId: randomUUID(),
+    agentId,
+    sessionId: null,
+    taskId,
+    type,
+    ts: now(),
+    payload,
+  };
+}
+
+async function waitForHealth(port: number, password: string): Promise<{ ok: boolean; version: string | undefined }> {
+  const url = `http://127.0.0.1:${port}/api/info`;
+  const auth = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
+  const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url, { headers: { Authorization: auth } });
+      if (response.ok) {
+        const body = (await response.json()) as { version?: string };
+        return { ok: true, version: body.version };
+      }
+    } catch {
+      // server not up yet; poll again
+    }
+    await new Promise((resolve) => setTimeout(resolve, HEALTH_POLL_INTERVAL_MS));
+  }
+  return { ok: false, version: undefined };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export class OpenCodeAdapter implements AgentAdapter {
+  readonly agentId: string;
+  private readonly workspace: string;
+  private approvalRequestHandler: ((request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">) | undefined;
+  private readonly eventHandlers = new Array<(event: Omit<AgentEvent, "agentSeq">) => void>();
+  private child: ChildProcess | undefined;
+  private client: ReturnType<typeof OpenCode.make> | undefined;
+  private sessionId: string | undefined;
+  private currentTaskId: string | null = null;
+  private running = false;
+  private started = false;
+  private offline = false;
+  private offlineReason = "";
+
+  constructor(
+    agentId: string,
+    opts: {
+      workspace: string;
+      onApprovalRequest?: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">;
+    },
+  ) {
+    this.agentId = agentId;
+    this.workspace = opts.workspace;
+    this.approvalRequestHandler = opts.onApprovalRequest;
+  }
+
+  async start(): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+
+    let port: number;
+    try {
+      port = await findFreePort();
+    } catch (error) {
+      this.offline = true;
+      this.offlineReason = "no_free_port";
+      this.emit(makeEvent(this.agentId, null, "error", { code: "no_free_port", message: String(error), retryable: false }));
+      return;
+    }
+
+    // 32 random bytes, base64url. Never logged (see stdio: "ignore" below).
+    const password = randomBytes(32).toString("base64url");
+
+    this.child = spawn("opencode", ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
+      cwd: this.workspace,
+      env: { ...process.env, OPENCODE_PASSWORD: password },
+      // stdio is ignored so the server's printed password (and any other
+      // output) can never appear in the adapter's logs.
+      stdio: "ignore",
+    });
+
+    this.child.on("error", (error) => {
+      this.emit(makeEvent(this.agentId, null, "error", {
+        code: "spawn_error",
+        message: `opencode serve failed to start: ${error.message}`,
+        retryable: false,
+      }));
+    });
+
+    const health = await waitForHealth(port, password);
+    if (!health.ok) {
+      try { this.child?.kill("SIGKILL"); } catch { /* ignore */ }
+      this.child = undefined;
+      this.offline = true;
+      this.offlineReason = "server_start_timeout";
+      this.emit(makeEvent(this.agentId, null, "error", {
+        code: "server_start_timeout",
+        message: `opencode serve did not answer on port ${port} within ${SERVER_START_TIMEOUT_MS} ms`,
+        retryable: false,
+      }));
+      return;
+    }
+
+    const auth = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
+    this.client = OpenCode.make({
+      baseUrl: `http://127.0.0.1:${port}`,
+      headers: { Authorization: auth },
+    });
+
+    this.emit(makeEvent(this.agentId, null, "agent.online", {
+      version: health.version ?? "opencode-2.x",
+      capabilities: ["filesystem", "bash", "mcp"],
+    }));
+  }
+
+  async startTask(taskId: string, prompt: string): Promise<void> {
+    if (this.offline) throw new Error("offline: " + this.offlineReason);
+    if (this.running) throw new Error("agent_busy");
+    if (!this.client) throw new Error("not_started");
+
+    this.running = true;
+    this.currentTaskId = taskId;
+
+    // Create a session if none is open, then reuse it for subsequent tasks.
+    if (!this.sessionId) {
+      const info = await this.client.session.create({});
+      this.sessionId = info.id;
+    }
+
+    this.emit(makeEvent(this.agentId, taskId, "task.started", { prompt }));
+
+    await this.client.session.prompt({ sessionID: this.sessionId, text: prompt });
+
+    // Open the event stream once per session and drain it in the background.
+    void this.drainEvents();
+  }
+
+  async sendMessage(text: string): Promise<void> {
+    if (!this.running || !this.sessionId || !this.client) throw new Error("no_running_task");
+    await this.client.session.prompt({ sessionID: this.sessionId, text });
+  }
+
+  async interrupt(taskId: string): Promise<void> {
+    void taskId;
+    if (!this.running || !this.sessionId || !this.client) return;
+    try { await this.client.session.interrupt({ sessionID: this.sessionId }); } catch { /* ignore */ }
+    this.running = false;
+  }
+
+  async decide(approvalId: string, decision: "approved" | "denied", decidedBy?: string | null): Promise<void> {
+    // The decision is applied by drainEvents when the approval handler
+    // resolves (the hub's approval_decision command resolves the handler's
+    // promise via the connector). Kept for interface parity with ClaudeCodeAdapter.
+    void approvalId;
+    void decision;
+    void decidedBy;
+  }
+
+  setPolicies(_policies: { agentId?: string | null; toolPattern: string; decision: "allow" | "ask" | "deny"; priority: number }[]): void {
+    // OpenCode handles permissions through its own permission.asked flow; the
+    // hub's tool policies are surfaced to the operator through approval requests.
+    void _policies;
+  }
+
+  async stop(): Promise<void> {
+    this.running = false;
+    this.started = false;
+    this.sessionId = undefined;
+    this.currentTaskId = null;
+
+    const child = this.child;
+    this.child = undefined;
+    if (child) {
+      try { child.kill("SIGTERM"); } catch { /* ignore */ }
+      // Wait for the process to exit, but no longer than the grace period.
+      const exited = await Promise.race([
+        new Promise<boolean>((resolve) => {
+          if (child.exitCode !== null || child.signalCode !== null) { resolve(true); return; }
+          child.once("exit", () => resolve(true));
+        }),
+        delay(SERVER_START_TIMEOUT_MS).then(() => false),
+      ]);
+      if (!exited) {
+        // Grace period elapsed: kill it hard.
+        try { child.kill("SIGKILL"); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  onEvent(handler: (event: Omit<AgentEvent, "agentSeq">) => void): void {
+    this.eventHandlers.push(handler);
+  }
+
+  onApprovalRequest(handler: (request: { approvalId: string; tool: string; input: unknown; reason: string; expiresAt: string }) => Promise<"approved" | "denied">): void {
+    this.approvalRequestHandler = handler;
+  }
+
+  private emit(event: Omit<AgentEvent, "agentSeq">): void {
+    for (const handler of this.eventHandlers) {
+      try { handler(event); } catch { /* handler errors must not stop the adapter */ }
+    }
+  }
+
+  private async drainEvents(): Promise<void> {
+    if (!this.client || !this.sessionId) {
+      this.running = false;
+      return;
+    }
+    try {
+      const iter = this.client.event.subscribe({ types: EVENT_TYPES });
+      for await (const event of iter) {
+        this.handleEvent(event);
+      }
+    } catch (error) {
+      this.emit(makeEvent(this.agentId, this.currentTaskId, "error", {
+        code: "event_stream_error",
+        message: error instanceof Error ? error.message : String(error),
+        retryable: false,
+      }));
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private handleEvent(event: OpenCodeEvent): void {
+    switch (event.type) {
+      case "session.text.delta": {
+        const delta = (event as SessionTextDelta).data.delta;
+        if (delta) {
+          this.emit(makeEvent(this.agentId, this.currentTaskId, "message.chunk", { role: "assistant", text: delta }));
+        }
+        break;
+      }
+      case "session.text.ended": {
+        const text = (event as SessionTextEnded).data.text;
+        const { text: finalText, truncated } = truncateText(text);
+        this.emit(makeEvent(this.agentId, this.currentTaskId, "message.final", {
+          role: "assistant",
+          text: finalText,
+          truncated,
+        }));
+        break;
+      }
+      case "session.tool.called": {
+        const data = (event as SessionToolCalled).data;
+        this.emit(makeEvent(this.agentId, this.currentTaskId, "tool.call", {
+          callId: data.id,
+          name: ((data.native as { name?: string } | undefined)?.name) ?? "unknown",
+          input: data.input ?? {},
+          truncated: false,
+        }));
+        break;
+      }
+      case "session.tool.success": {
+        const data = (event as SessionToolSuccess).data;
+        const output = Array.isArray(data.content) ? data.content.map(String).join("") : String(data.content ?? "");
+        const { text, truncated } = truncateText(output);
+        this.emit(makeEvent(this.agentId, this.currentTaskId, "tool.result", {
+          callId: data.id,
+          ok: true,
+          outputPreview: text,
+          truncated,
+        }));
+        break;
+      }
+      case "session.tool.failed": {
+        const data = (event as SessionToolFailed).data;
+        const output = data.error?.message ?? String(data.error ?? "");
+        const { text, truncated } = truncateText(output);
+        this.emit(makeEvent(this.agentId, this.currentTaskId, "tool.result", {
+          callId: data.id,
+          ok: false,
+          outputPreview: text,
+          truncated,
+        }));
+        break;
+      }
+      case "session.idle": {
+        const data = (event as SessionIdle).data;
+        void data;
+        this.emit(makeEvent(this.agentId, this.currentTaskId, "task.finished", {
+          outcome: "succeeded",
+          summary: "",
+          costUsd: 0,
+          durationMs: 0,
+        }));
+        this.running = false;
+        break;
+      }
+      case "session.execution.failed": {
+        this.emit(makeEvent(this.agentId, this.currentTaskId, "task.finished", {
+          outcome: "failed",
+          summary: "",
+          costUsd: 0,
+          durationMs: 0,
+        }));
+        this.running = false;
+        break;
+      }
+      case "permission.asked": {
+        this.handlePermissionAsked(event as PermissionAsked);
+        break;
+      }
+      default:
+        // ignore other event types
+        break;
+    }
+  }
+
+  private async handlePermissionAsked(event: PermissionAsked): Promise<void> {
+    const { id: requestId, sessionID, action, resources, message } = event.data;
+    const approvalId = randomUUID();
+    const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS).toISOString();
+    const request = {
+      approvalId,
+      tool: action ?? resources?.[0] ?? "unknown",
+      input: {},
+      reason: message ?? "Tool call requires operator approval",
+      expiresAt,
+    };
+
+    let decision: "approved" | "denied";
+    try {
+      decision = await this.approvalRequestHandler?.(request) ?? "denied";
+    } catch {
+      decision = "denied";
+    }
+
+    if (this.client && this.sessionId) {
+      try {
+        // "once" allows this single call; "reject" denies it.
+        await this.client.permission.reply({
+          sessionID: sessionID ?? this.sessionId,
+          requestID: requestId,
+          decision: decision === "approved" ? "once" : "reject",
+        });
+      } catch { /* reply failures must not stop the adapter */ }
+    }
+  }
+}
