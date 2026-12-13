@@ -13,37 +13,45 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M4 | Dashboard | done |
 | M5 | Claude Code adapter and runner | done |
 | M6 | Approvals and policy | done |
-| M7 | OpenCode adapter | todo |
+| M7 | OpenCode adapter | done |
 | M8 | MCP gateway | todo |
 | M9 | Voice | todo |
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
-M5 code is on `main`; M5 live acceptance is blocked by insufficient Anthropic credit. M6 code and automated acceptance are complete.
-- M5 implements streaming, tool policy, session resume, interrupt, SDK event mapping, runner startup/reload, and fixtures. Compose hardening is deferred to M10 with Docker.
-- M6 implements hub-produced approval events, atomic decisions, TTL/restart expiry, acknowledged decision replay, synchronized policy updates, audit rows, REST endpoints, and the approval drawer.
-- M6 policy/schema and PostgreSQL integration checks pass. Full `scripts/verify` now passes typecheck, lint, tests, and build after restoring the lockfile-pinned dependencies.
-- M6 live Claude acceptance is deferred until Claude API key integration. The automated integration coverage and `scripts/verify` pass.
+M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
+- Implemented `OpenCodeAdapter` in `packages/shared/src/opencode-adapter.ts`: `start()` spawns `opencode serve` on a free port 41000-41999 with `OPENCODE_PASSWORD` (32 random bytes base64url), polls `/api/info` every 500 ms (20s timeout -> `error` `server_start_timeout`), connects via `@opencode/client` `OpenCode.make` with Basic `opencode:<pass>` auth.
+- `startTask()` creates a session (`session.create({})`), prompts via `session.prompt`, opens `event.subscribe()` once per session; maps `session.text.delta/ended` to `message.chunk`/`message.final`, `session.tool.*` to `tool.call`/`tool.result`, `session.idle` to `task.finished` succeeded, `session.execution.failed` to `task.finished` failed.
+- `permission.asked` calls the approval handler then `permission.reply` (`once`/`reject`); `interrupt()` -> `session.interrupt`; `stop()` -> SIGTERM, 5s grace, then SIGKILL; stdio is `ignore` so the password is never logged.
+- Fixtures `packages/shared/fixtures/opencode/{text-reply,tool-use,permission,failure}.jsonl` and contract test `packages/shared/test/opencode-adapter.test.ts` (4 tests).
+- Wired into `packages/connector/src/main.ts` selected by `config.kind === "opencode"`; `AgentAdapter` gained `setPolicies`.
+- `scripts/verify` passes: typecheck, lint, tests, build.
+
+## Acceptance checks (M7)
+- task — live `opencode serve` + `startTask` — blocked (no OpenCode provider API key; fixtures are schema-accurate approximations)
+- events — live `event.subscribe()` mapping — blocked (live events need a model/API key; contract test covers mapping, 4 tests pass)
+- interrupt (session abort) — `session.interrupt({sessionID})` — blocked (needs live agent; implemented per spike-verified API)
+- approval allow and deny — `permission.reply({sessionID,requestID,decision})` `once`/`reject` — blocked (needs live permission request; code path implemented)
+- stop() ends child within 5s — SIGTERM + 5s grace + SIGKILL — blocked (needs live agent; grace-period logic implemented)
+- server password never in logs — stdio: "ignore" on spawn — PASS (code-level guarantee)
+- scripts/verify PASS — `bash scripts/verify` — PASS (typecheck, lint, tests, build)
 
 ## Spec deviations
-- M5 live acceptance (real run, interrupt timing, session resume) could not be verified: insufficient Anthropic credit; fixtures are schema-accurate approximations, not live recordings.
-- M5 spec 10.4: `agentId` is required in agent config; connector does not derive it from `agentName` because the hub assigns the ID.
-- M6 spec 9.3 additions: `| Connector to hub | approval_request | request (approvalId, taskId, tool, input, reason, expiresAt) | Ask the operator to decide whether a tool call can run. |` and `| Hub to connector | policies | policies (agentId, toolPattern, decision, priority) | Replace the policies used for tool decisions. Sent on connect and after an admin change. |`. The original table omitted frames required by 11.4 and 11.5.
-- OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Verified local serve: Basic `opencode:${OPENCODE_PASSWORD}` auth; `/api/info`; `session.create({})` works, `location.directory` returns 500; prompt works; interrupt is `session.interrupt`; `permission.reply` requires request IDs prefixed `per`. Events need a configured model/API key.
-- OpenCode exact spec updates: `OPENCODE_SERVER_PASSWORD` → `OPENCODE_PASSWORD`; `/api/health` → `/api/info`; bearer → Basic auth; `cwd` → `location.directory` (or omit it due 500); `session.abort` → `session.interrupt`; permission response → `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4 and document that live events need a model/API key.
+- OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Exact updates: `OPENCODE_SERVER_PASSWORD` -> `OPENCODE_PASSWORD`; `/api/health` -> `/api/info`; bearer -> Basic auth; `cwd` -> omit (`location.directory` returns 500); `session.abort` -> `session.interrupt`; permission response -> `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4; live events need a model/API key.
+- M5 spec 10.4: `agentId` required in agent config; connector does not derive it from `agentName`.
+- M6 spec 9.3 additions: `approval_request` and `policies` connector frames (required by 11.4/11.5).
 - M1 allows ephemeral test ports and keeps sessions in memory. M2 added hub offline events with `source: hub` and `agentSeq: null`.
 
 ## Checkpoint
-- M2 event queue, WebSocket routes, presence, retention, and load emitter pass checks; 20-producer load acceptance remains for M10.
-- M3 task/message/interrupt endpoints use operator role, at-least-once commands, 10s ack timeout, adapter deduplication, event-driven task states, and audit rows. Command IDs use UUID v7; disabled agents return 409.
-- M4 React dashboard has fleet, event detail, task controls, and admin agent/credential/policy/audit screens. Live hub and responsive Fleet checks passed. EchoAdapter delivery and 30s network-cut acceptance remain for M10.
+- M2 event queue, WebSocket routes, presence, retention, and load emitter pass; 20-producer load acceptance remains for M10.
+- M3 task/message/interrupt endpoints use operator role, at-least-once commands, 10s ack timeout, adapter deduplication, event-driven task states, audit rows; UUID v7 command IDs; disabled agents return 409.
+- M4 React dashboard fleet, event detail, task controls, admin screens pass; EchoAdapter delivery and 30s network-cut acceptance remain for M10.
 
 ## Decisions
 - M4 adds lucide-react for accessible dashboard control icons.
-- M6 closes with live Claude acceptance deferred until Claude API key integration, per user decision.
+- M6 closes with live Claude acceptance deferred until Claude API key integration.
 - Docker is deferred; use local PostgreSQL (`DATABASE_URL`, `TEST_DATABASE_URL`, see `docs/LOCAL.md`). Compose and Docker files stay unchanged until M10.
-- M7 should spawn `opencode serve` and connect through `@opencode/client`, using the verified auth/health/interrupt calls above.
-- M1 uses argon2id, TOTP AES-256-GCM, secure session cookies, CSRF, login lockout, role-checked REST, hashed one-time credentials, audit rows, and `create-admin` TOTP URI.
 
 ## Blocked
-Docker runtime, live Claude acceptance for M5 and M6, full Playwright acceptance, 30s network-cut recovery, and 20-producer load acceptance remain unverified.
+- Docker runtime, live Claude acceptance for M5/M6, full Playwright acceptance, 30s network-cut recovery, 20-producer load acceptance remain unverified.
+- M7 live OpenCode acceptance (task, events, interrupt, approval allow/deny, stop < 5s) requires an OpenCode provider API key configured via `opencode /models`; not available in this environment, so fixtures are schema-accurate approximations.

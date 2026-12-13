@@ -4,6 +4,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { ClaudeCodeAdapter } from "../../shared/src/claude-code-adapter.js";
+import { OpenCodeAdapter } from "../../shared/src/opencode-adapter.js";
 import type { AgentAdapter } from "../../shared/src/agent-adapter.js";
 import { ConnectorClient } from "./client.js";
 import { Sequencer } from "./sequencer.js";
@@ -60,11 +61,14 @@ async function createRunningAgent(config: AgentConfig): Promise<RunningAgent> {
   const agentId = config.agentId;
   const token = (await readFile(config.tokenFile, "utf8")).trim();
   const sessionIdFile = `${config.outbox}.session`;
-  const adapter = new ClaudeCodeAdapter(agentId, {
-    workspace: config.workspace,
-    model: config.model,
-    sessionIdFile,
-  });
+  const adapter: AgentAdapter =
+    config.kind === "opencode"
+      ? new OpenCodeAdapter(agentId, { workspace: config.workspace })
+      : new ClaudeCodeAdapter(agentId, {
+          workspace: config.workspace,
+          model: config.model,
+          sessionIdFile,
+        });
   const sequencer = new Sequencer(agentId, config.outbox);
   const client = new ConnectorClient({
     url: config.hubUrl,
