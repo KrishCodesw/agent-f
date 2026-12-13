@@ -12,7 +12,6 @@ import {
   type SessionToolCalled,
   type SessionToolSuccess,
   type SessionToolFailed,
-  type SessionIdle,
 } from "@opencode/client";
 
 // OpenCode 2.x (verified in the S0 spike). The exact spec updates are recorded
@@ -25,25 +24,6 @@ import {
 const OPENCODE_PORT_MIN = 41000;
 const OPENCODE_PORT_MAX = 41999;
 const SERVER_START_TIMEOUT_MS = 20_000;
-
-function tryPort(port: number): Promise<number | null> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.unref();
-    server.listen(port, "127.0.0.1", () => {
-      server.close(() => resolve(port));
-    });
-    server.on("error", () => resolve(null));
-  });
-}
-
-async function findFreePort(): Promise<number> {
-  for (let port = OPENCODE_PORT_MIN; port <= OPENCODE_PORT_MAX; port += 1) {
-    const chosen = await tryPort(port);
-    if (chosen !== null) return chosen;
-  }
-  throw new Error(`no free port in range ${OPENCODE_PORT_MIN}-${OPENCODE_PORT_MAX}`);
-}
 const HEALTH_POLL_INTERVAL_MS = 500;
 const APPROVAL_TTL_MS = 600_000; // 10 minutes (spec 11.4 item 1)
 
@@ -84,6 +64,25 @@ function makeEvent(agentId: string, taskId: string | null, type: string, payload
   };
 }
 
+function tryPort(port: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.unref();
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(port));
+    });
+    server.on("error", () => resolve(null));
+  });
+}
+
+async function findFreePort(): Promise<number> {
+  for (let port = OPENCODE_PORT_MIN; port <= OPENCODE_PORT_MAX; port += 1) {
+    const chosen = await tryPort(port);
+    if (chosen !== null) return chosen;
+  }
+  throw new Error(`no free port in range ${OPENCODE_PORT_MIN}-${OPENCODE_PORT_MAX}`);
+}
+
 async function waitForHealth(port: number, password: string): Promise<{ ok: boolean; version: string | undefined }> {
   const url = `http://127.0.0.1:${port}/api/info`;
   const auth = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
@@ -105,6 +104,88 @@ async function waitForHealth(port: number, password: string): Promise<{ ok: bool
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Pure mapping of OpenCode session events to hub AgentEvent payloads.
+// Kept pure so it can be covered by contract tests without a live server.
+export function mapOpenCodeEvent(agentId: string, taskId: string | null, event: OpenCodeEvent): Omit<AgentEvent, "agentSeq">[] {
+  const events: Omit<AgentEvent, "agentSeq">[] = [];
+  switch (event.type) {
+    case "session.text.delta": {
+      const delta = (event as SessionTextDelta).data.delta;
+      if (delta) {
+        events.push(makeEvent(agentId, taskId, "message.chunk", { role: "assistant", text: delta }));
+      }
+      break;
+    }
+    case "session.text.ended": {
+      const text = (event as SessionTextEnded).data.text;
+      const { text: finalText, truncated } = truncateText(text);
+      events.push(makeEvent(agentId, taskId, "message.final", {
+        role: "assistant",
+        text: finalText,
+        truncated,
+      }));
+      break;
+    }
+    case "session.tool.called": {
+      const data = (event as SessionToolCalled).data;
+      events.push(makeEvent(agentId, taskId, "tool.call", {
+        callId: data.id,
+        name: ((data.native as { name?: string } | undefined)?.name) ?? "unknown",
+        input: data.input ?? {},
+        truncated: false,
+      }));
+      break;
+    }
+    case "session.tool.success": {
+      const data = (event as SessionToolSuccess).data;
+      const output = Array.isArray(data.content) ? data.content.map(String).join("") : String(data.content ?? "");
+      const { text, truncated } = truncateText(output);
+      events.push(makeEvent(agentId, taskId, "tool.result", {
+        callId: data.id,
+        ok: true,
+        outputPreview: text,
+        truncated,
+      }));
+      break;
+    }
+    case "session.tool.failed": {
+      const data = (event as SessionToolFailed).data;
+      const output = data.error?.message ?? String(data.error ?? "");
+      const { text, truncated } = truncateText(output);
+      events.push(makeEvent(agentId, taskId, "tool.result", {
+        callId: data.id,
+        ok: false,
+        outputPreview: text,
+        truncated,
+      }));
+      break;
+    }
+    case "session.idle": {
+      events.push(makeEvent(agentId, taskId, "task.finished", {
+        outcome: "succeeded",
+        summary: "",
+        costUsd: 0,
+        durationMs: 0,
+      }));
+      break;
+    }
+    case "session.execution.failed": {
+      events.push(makeEvent(agentId, taskId, "task.finished", {
+        outcome: "failed",
+        summary: "",
+        costUsd: 0,
+        durationMs: 0,
+      }));
+      break;
+    }
+    default:
+      // permission.asked is handled via the approval handler (side effect), not
+      // as a hub event; other event types are ignored.
+      break;
+  }
+  return events;
 }
 
 export class OpenCodeAdapter implements AgentAdapter {
@@ -302,87 +383,14 @@ export class OpenCodeAdapter implements AgentAdapter {
   }
 
   private handleEvent(event: OpenCodeEvent): void {
-    switch (event.type) {
-      case "session.text.delta": {
-        const delta = (event as SessionTextDelta).data.delta;
-        if (delta) {
-          this.emit(makeEvent(this.agentId, this.currentTaskId, "message.chunk", { role: "assistant", text: delta }));
-        }
-        break;
-      }
-      case "session.text.ended": {
-        const text = (event as SessionTextEnded).data.text;
-        const { text: finalText, truncated } = truncateText(text);
-        this.emit(makeEvent(this.agentId, this.currentTaskId, "message.final", {
-          role: "assistant",
-          text: finalText,
-          truncated,
-        }));
-        break;
-      }
-      case "session.tool.called": {
-        const data = (event as SessionToolCalled).data;
-        this.emit(makeEvent(this.agentId, this.currentTaskId, "tool.call", {
-          callId: data.id,
-          name: ((data.native as { name?: string } | undefined)?.name) ?? "unknown",
-          input: data.input ?? {},
-          truncated: false,
-        }));
-        break;
-      }
-      case "session.tool.success": {
-        const data = (event as SessionToolSuccess).data;
-        const output = Array.isArray(data.content) ? data.content.map(String).join("") : String(data.content ?? "");
-        const { text, truncated } = truncateText(output);
-        this.emit(makeEvent(this.agentId, this.currentTaskId, "tool.result", {
-          callId: data.id,
-          ok: true,
-          outputPreview: text,
-          truncated,
-        }));
-        break;
-      }
-      case "session.tool.failed": {
-        const data = (event as SessionToolFailed).data;
-        const output = data.error?.message ?? String(data.error ?? "");
-        const { text, truncated } = truncateText(output);
-        this.emit(makeEvent(this.agentId, this.currentTaskId, "tool.result", {
-          callId: data.id,
-          ok: false,
-          outputPreview: text,
-          truncated,
-        }));
-        break;
-      }
-      case "session.idle": {
-        const data = (event as SessionIdle).data;
-        void data;
-        this.emit(makeEvent(this.agentId, this.currentTaskId, "task.finished", {
-          outcome: "succeeded",
-          summary: "",
-          costUsd: 0,
-          durationMs: 0,
-        }));
-        this.running = false;
-        break;
-      }
-      case "session.execution.failed": {
-        this.emit(makeEvent(this.agentId, this.currentTaskId, "task.finished", {
-          outcome: "failed",
-          summary: "",
-          costUsd: 0,
-          durationMs: 0,
-        }));
-        this.running = false;
-        break;
-      }
-      case "permission.asked": {
-        this.handlePermissionAsked(event as PermissionAsked);
-        break;
-      }
-      default:
-        // ignore other event types
-        break;
+    for (const mapped of mapOpenCodeEvent(this.agentId, this.currentTaskId, event)) {
+      this.emit(mapped);
+    }
+    if (event.type === "permission.asked") {
+      void this.handlePermissionAsked(event as PermissionAsked);
+    }
+    if (event.type === "session.idle" || event.type === "session.execution.failed") {
+      this.running = false;
     }
   }
 
