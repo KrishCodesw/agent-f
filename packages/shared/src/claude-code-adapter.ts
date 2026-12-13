@@ -1,9 +1,10 @@
-import { AgentEventSchema, type AgentEvent } from "./schemas.js";
+import { type AgentEvent } from "./schemas.js";
 import type { AgentAdapter } from "./agent-adapter.js";
 import { query, type SDKMessage, type SDKResultSuccess, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
+export type { SDKMessage };
+
 const NO_API_KEY = "no_api_key";
-const APPROVALS_NOT_ENABLED = "approvals_not_enabled";
 
 function now(): string {
   return new Date().toISOString();
@@ -20,6 +21,39 @@ function makeEvent(agentId: string, taskId: string | null, type: string, payload
     ts: now(),
     payload,
   };
+}
+
+export function mapSDKMessage(agentId: string, taskId: string | null, message: SDKMessage): Omit<AgentEvent, "agentSeq">[] {
+  const events: Omit<AgentEvent, "agentSeq">[] = [];
+  switch (message.type) {
+    case "assistant": {
+      const content = message.message.content;
+      const blocks = Array.isArray(content) ? content : [content];
+      for (const block of blocks) {
+        if (block.type === "text") {
+          events.push(makeEvent(agentId, taskId, "message.chunk", { role: "assistant", text: block.text }));
+        } else if (block.type === "tool_use") {
+          events.push(makeEvent(agentId, taskId, "tool.call", { callId: block.id, name: block.name, input: block.input, truncated: false }));
+        }
+      }
+      break;
+    }
+    case "result": {
+      const result = message as SDKResultSuccess;
+      const outcome = result.subtype === "success" ? "succeeded" : "failed";
+      events.push(makeEvent(agentId, taskId, "task.finished", {
+        outcome,
+        summary: result.result,
+        costUsd: result.total_cost_usd,
+        durationMs: result.duration_ms,
+      }));
+      break;
+    }
+    default:
+      // ignore other SDK message types
+      break;
+  }
+  return events;
 }
 
 export class ClaudeCodeAdapter implements AgentAdapter {
@@ -152,34 +186,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   private handleMessage(message: SDKMessage, taskId: string): void {
-    switch (message.type) {
-      case "assistant": {
-        const content = message.message.content;
-        const blocks = Array.isArray(content) ? content : [content];
-        for (const block of blocks) {
-          if (block.type === "text") {
-            this.emit(makeEvent(this.agentId, taskId, "message.chunk", { role: "assistant", text: block.text }));
-          } else if (block.type === "tool_use") {
-            this.emit(makeEvent(this.agentId, taskId, "tool.call", { callId: block.id, name: block.name, input: block.input, truncated: false }));
-          }
-        }
-        break;
-      }
-      case "result": {
-        const result = message as SDKResultSuccess;
-        const outcome = result.subtype === "success" ? "succeeded" : "failed";
-        this.emit(makeEvent(this.agentId, taskId, "task.finished", {
-          outcome,
-          summary: result.result,
-          costUsd: result.total_cost_usd,
-          durationMs: result.duration_ms,
-        }));
-        if (result.session_id) this.sessionId = result.session_id;
-        break;
-      }
-      default:
-        // ignore other SDK message types
-        break;
+    for (const event of mapSDKMessage(this.agentId, taskId, message)) {
+      this.emit(event);
+    }
+    if (message.type === "result") {
+      const result = message as SDKResultSuccess;
+      if (result.session_id) this.sessionId = result.session_id;
     }
   }
 }
