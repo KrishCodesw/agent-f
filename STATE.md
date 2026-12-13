@@ -22,7 +22,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 M5 code is on `main`; M5 live acceptance is blocked by insufficient Anthropic credit. M6 is in progress.
 - M5 implements streaming, tool policy, session resume, interrupt, SDK event mapping, runner startup/reload, and fixtures. Compose hardening is deferred to M10 with Docker.
 - M6 implements hub-produced approval events, atomic decisions, TTL/restart expiry, acknowledged decision replay, synchronized policy updates, audit rows, REST endpoints, and the approval drawer.
-- Targeted M6 policy/schema and PostgreSQL integration checks pass (26 tests). Full `scripts/verify`: lint passes and 56 tests pass; typecheck/build and the Claude adapter suite fail because `js-yaml` and `@anthropic-ai/claude-agent-sdk` are missing from `node_modules`.
+- M6 policy/schema and PostgreSQL integration checks pass. Full `scripts/verify` now passes typecheck, lint, tests, and build after restoring the lockfile-pinned dependencies.
 - M6 real Claude acceptance remains blocked by the unfunded Anthropic API account.
 
 ## Spec deviations
