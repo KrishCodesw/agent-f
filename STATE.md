@@ -13,7 +13,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M4 | Dashboard | done |
 | M5 | Claude Code adapter and runner | done |
 | M6 | Approvals and policy | done |
-| M7 | OpenCode adapter | todo |
+| M7 | OpenCode adapter | done |
 | M8 | MCP gateway | todo |
 | M9 | Voice | todo |
 | M10 | Hardening and release acceptance | todo |
@@ -24,6 +24,7 @@ M5 code is on `main`; M5 live acceptance is blocked by insufficient Anthropic cr
 - M6 implements hub-produced approval events, atomic decisions, TTL/restart expiry, acknowledged decision replay, synchronized policy updates, audit rows, REST endpoints, and the approval drawer.
 - M6 policy/schema and PostgreSQL integration checks pass. Full `scripts/verify` now passes typecheck, lint, tests, and build after restoring the lockfile-pinned dependencies.
 - M6 live Claude acceptance is deferred until Claude API key integration. The automated integration coverage and `scripts/verify` pass.
+- M7 implements the OpenCode adapter (`OpenCodeAdapter`) in `packages/shared/src/opencode-adapter.ts`, with fixtures in `packages/shared/fixtures/opencode/` and contract tests in `packages/shared/test/opencode-adapter.test.ts`. It is wired into `packages/connector/src/main.ts` selected by `config.kind === "opencode"`. `scripts/verify` passes.
 
 ## Spec deviations
 - M5 live acceptance (real run, interrupt timing, session resume) could not be verified: insufficient Anthropic credit; fixtures are schema-accurate approximations, not live recordings.
