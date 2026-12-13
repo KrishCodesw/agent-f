@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Pool, type QueryResult } from "pg";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, getRandomValues } from "node:crypto";
 import { z } from "zod";
 import {
   verifyPassword,
@@ -546,12 +546,17 @@ export function registerRoutes(
     reply: FastifyReply,
   ): Promise<{ id: string; state: string } | null> {
     const { id } = request.params as { id: string };
-    const result = await pool.query<{ id: string; state: string }>("SELECT id, state FROM agents WHERE id = $1", [
-      id,
-    ]);
+    const result = await pool.query<{ id: string; state: string; disabled_at: Date | null }>(
+      "SELECT id, state, disabled_at FROM agents WHERE id = $1",
+      [id],
+    );
     const agent = result.rows[0];
     if (!agent) {
       reply.code(404).send(problem("not_found", "Agent not found", 404));
+      return null;
+    }
+    if (agent.disabled_at !== null) {
+      reply.code(409).send(problem("agent_disabled", "Agent is disabled", 409));
       return null;
     }
     if (agent.state === "offline") {
@@ -569,10 +574,28 @@ export function registerRoutes(
     return (result.rowCount ?? 0) > 0;
   }
 
+  // Spec 8.1: commandId is a UUID v7 created by the hub.
+  function uuidv7(): string {
+    const bytes = getRandomValues(new Uint8Array(16));
+    const ms = Date.now();
+    // 48-bit timestamp (big-endian) in the first 6 bytes.
+    bytes[0]! = (ms >> 40) & 0xff;
+    bytes[1]! = (ms >> 32) & 0xff;
+    bytes[2]! = (ms >> 24) & 0xff;
+    bytes[3]! = (ms >> 16) & 0xff;
+    bytes[4]! = (ms >> 8) & 0xff;
+    bytes[5]! = ms & 0xff;
+    // Version 7 in the high nibble of byte 6; RFC variant (10xx) in byte 8.
+    bytes[6]! = (bytes[6]! & 0x0f) | 0x70;
+    bytes[8]! = (bytes[8]! & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => (b ?? 0).toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
   function commandFor(agentId: string, operatorId: string, type: Command["type"], payload: Record<string, unknown>): Command {
     return {
       schemaVersion: 1,
-      commandId: randomUUID(),
+      commandId: uuidv7(),
       agentId,
       type,
       issuedAt: new Date().toISOString(),

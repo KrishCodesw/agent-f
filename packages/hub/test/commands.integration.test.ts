@@ -315,6 +315,23 @@ describeWithDatabase("M3 commands and tasks integration", () => {
     await pool!.query("UPDATE agents SET state = 'idle' WHERE id = $1", [agentId]);
   });
 
+  it("rejects a task for a disabled agent (409)", async () => {
+    await pool!.query("UPDATE agents SET disabled_at = now() WHERE id = $1", [agentId]);
+    const res = await fetch(`${base}/v1/agents/${agentId}/tasks`, {
+      method: "POST",
+      headers: {
+        Cookie: cookies,
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      body: JSON.stringify({ prompt: "disabled" }),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { type: string };
+    expect(body.type).toBe("agent_disabled");
+    await pool!.query("UPDATE agents SET disabled_at = null WHERE id = $1", [agentId]);
+  });
+
   it("ignores a repeated commandId", async () => {
     const before = adapter.startCount;
     const taskId = randomUUID();
