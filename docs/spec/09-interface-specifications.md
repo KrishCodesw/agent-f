@@ -55,6 +55,8 @@ The connector connects to `wss://HOST/v1/connector` with the header `Authorizati
 | Connector to hub | `events` | `events` (1 to 100 items) | A batch of events. |
 | Hub to connector | `ack` | `upToAgentSeq` | The hub stored all events up to this number. |
 | Hub to connector | `command` | `command` | A command for the agent. |
+| Connector to hub | `approval_request` | `request` (`approvalId`, `taskId`, `tool`, `input`, `reason`, `expiresAt`) | Ask the operator to decide whether a tool call can run. |
+| Hub to connector | `policies` | `policies` (`agentId`, `toolPattern`, `decision`, `priority`) | Replace the policies used for tool decisions. Sent on connect and after an admin change. |
 | Connector to hub | `result` | `result` | The command result. |
 | Hub to connector | `reject` | `code`, `expectedAgentSeq` | The hub rejected a batch. |
 | Both | `ping`, `pong` | none | The hub closes the connection after 3 missed heartbeats (30 seconds). |

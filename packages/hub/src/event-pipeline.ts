@@ -3,8 +3,12 @@ import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { randomUUID } from "node:crypto";
 import {
   AgentEventSchema,
+  HubApprovalDecidedEventSchema,
+  HubApprovalRequestedEventSchema,
   HubOfflineEventSchema,
   type AgentEvent,
+  type ApprovalDecidedPayload,
+  type ApprovalRequestedPayload,
   type HubEvent,
 } from "../../shared/src/schemas.js";
 
@@ -400,6 +404,85 @@ export class EventPipeline {
       this.metrics.eventsTotal.inc({ type: event.type, lane: agent.lane });
       this.metrics.agents.dec({ state: agent.state });
       this.metrics.agents.inc({ state: "offline" });
+      const row = inserted.rows[0];
+      if (row) this.publish({ seq: Number(row.seq), event, committedAt: Date.now() });
+      return true;
+    } catch (error) {
+      if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
+      this.metrics.dbWriteErrorsTotal.inc();
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  recordApprovalRequested(
+    agentId: string,
+    taskId: string | null,
+    payload: ApprovalRequestedPayload,
+  ): Promise<boolean> {
+    return this.recordHubApprovalEvent(agentId, taskId, "approval.requested", payload);
+  }
+
+  recordApprovalDecided(
+    agentId: string,
+    taskId: string | null,
+    payload: ApprovalDecidedPayload,
+  ): Promise<boolean> {
+    return this.recordHubApprovalEvent(agentId, taskId, "approval.decided", payload);
+  }
+
+  private async recordHubApprovalEvent(
+    agentId: string,
+    taskId: string | null,
+    type: "approval.requested" | "approval.decided",
+    payload: ApprovalRequestedPayload | ApprovalDecidedPayload,
+  ): Promise<boolean> {
+    const client = await this.pool.connect();
+    let transactionOpen = false;
+    try {
+      await client.query("BEGIN");
+      transactionOpen = true;
+      const agentResult = await client.query<AgentRow>(
+        "SELECT last_agent_seq, state, lane FROM agents WHERE id = $1 FOR UPDATE",
+        [agentId],
+      );
+      const agent = agentResult.rows[0];
+      if (!agent) {
+        await client.query("COMMIT");
+        transactionOpen = false;
+        return false;
+      }
+      await client.query("SELECT pg_advisory_xact_lock($1)", [1095193935]);
+      const base = {
+        schemaVersion: 1,
+        eventId: randomUUID(),
+        agentId,
+        agentSeq: null,
+        source: "hub" as const,
+        sessionId: null,
+        taskId,
+        ts: new Date().toISOString(),
+        type,
+        payload,
+      };
+      const event = type === "approval.requested"
+        ? HubApprovalRequestedEventSchema.parse(base)
+        : HubApprovalDecidedEventSchema.parse(base);
+      const inserted = await client.query<InsertRow>(
+        `INSERT INTO events (source, event_id, agent_id, agent_seq, session_id, task_id, type, ts, payload)
+         VALUES ('hub', $1, $2, NULL, NULL, $3, $4, $5, $6) RETURNING seq, event_id`,
+        [event.eventId, agentId, taskId, type, new Date(event.ts), JSON.stringify(payload)],
+      );
+      const nextState = type === "approval.requested" ? "waiting_approval" : "working";
+      await client.query("UPDATE agents SET state = $2 WHERE id = $1", [agentId, nextState]);
+      await client.query("COMMIT");
+      transactionOpen = false;
+      if (agent.state !== nextState) {
+        this.metrics.agents.dec({ state: agent.state });
+        this.metrics.agents.inc({ state: nextState });
+      }
+      this.metrics.eventsTotal.inc({ type, lane: agent.lane });
       const row = inserted.rows[0];
       if (row) this.publish({ seq: Number(row.seq), event, committedAt: Date.now() });
       return true;

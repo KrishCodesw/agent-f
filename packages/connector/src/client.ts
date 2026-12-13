@@ -1,6 +1,7 @@
 import { ConnectorFrameSchema, type AgentEvent, type ConnectorFrame } from "../../shared/src/schemas.js";
 import WebSocket from "ws";
 import type { Sequencer } from "./sequencer.js";
+import type { ToolPolicy } from "../../shared/src/policy-engine.js";
 
 export interface ConnectorClientOptions {
   url: string;
@@ -11,6 +12,7 @@ export interface ConnectorClientOptions {
   sequencer: Sequencer;
   /** Invoked on the first `ready` frame with the expected agent sequence. */
   onReady?: (expectedAgentSeq: number) => void;
+  onPolicies?: (policies: ToolPolicy[]) => void;
 }
 
 const reconnectDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
@@ -28,6 +30,10 @@ export class ConnectorClient {
   private nextSendSeq = 1;
   private firstReadySeq: number | undefined;
   private commandHandler: ((command: Extract<ConnectorFrame, { t: "command" }>['command']) => void) | undefined;
+  private readonly approvalWaiters = new Map<string, {
+    request: Extract<ConnectorFrame, { t: "approval_request" }>['request'];
+    resolve: (decision: "approved" | "denied") => void;
+  }>();
 
   constructor(private readonly options: ConnectorClientOptions) {}
 
@@ -44,6 +50,8 @@ export class ConnectorClient {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    for (const waiter of this.approvalWaiters.values()) waiter.resolve("denied");
+    this.approvalWaiters.clear();
     if (this.flushTimer) clearInterval(this.flushTimer);
     this.flushTimer = undefined;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -68,6 +76,16 @@ export class ConnectorClient {
   sendEvents(events: AgentEvent[]): void {
     if (events.length === 0) return;
     this.send({ t: "events", events });
+  }
+
+  requestApproval(request: Extract<ConnectorFrame, { t: "approval_request" }>['request']): Promise<"approved" | "denied"> {
+    return new Promise((resolve) => {
+      this.approvalWaiters.set(request.approvalId, { request, resolve });
+      if (!this.send({ t: "approval_request", request })) {
+        this.approvalWaiters.delete(request.approvalId);
+        resolve("denied");
+      }
+    });
   }
 
   private async run(): Promise<void> {
@@ -136,6 +154,7 @@ export class ConnectorClient {
         this.resolveFirstReady?.();
         this.options.onReady?.(frame.expectedAgentSeq);
       }
+      for (const waiter of this.approvalWaiters.values()) this.send({ t: "approval_request", request: waiter.request });
       await this.flushEvents();
       if (!this.flushTimer) this.flushTimer = setInterval(() => void this.flushEvents(), 50);
       return;
@@ -152,7 +171,18 @@ export class ConnectorClient {
       return;
     }
     if (frame.t === "ping") this.send({ t: "pong" });
-    if (frame.t === "command") this.commandHandler?.(frame.command);
+    if (frame.t === "command") {
+      if (frame.command.type === "approval_decision") {
+        const approvalId = frame.command.payload.approvalId;
+        const decision = frame.command.payload.decision;
+        if (typeof approvalId === "string" && (decision === "approved" || decision === "denied")) {
+          this.approvalWaiters.get(approvalId)?.resolve(decision);
+          this.approvalWaiters.delete(approvalId);
+        }
+      }
+      this.commandHandler?.(frame.command);
+    }
+    if (frame.t === "policies") this.options.onPolicies?.(frame.policies);
   }
 
   private async flushEvents(): Promise<void> {
@@ -164,8 +194,10 @@ export class ConnectorClient {
     this.nextSendSeq = (events.at(-1)?.agentSeq ?? this.nextSendSeq - 1) + 1;
   }
 
-  private send(frame: ConnectorFrame): void {
-    if (this.connection?.readyState === WebSocket.OPEN) this.connection.send(JSON.stringify(frame));
+  private send(frame: ConnectorFrame): boolean {
+    if (this.connection?.readyState !== WebSocket.OPEN) return false;
+    this.connection.send(JSON.stringify(frame));
+    return true;
   }
 
 }

@@ -3,12 +3,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type WebSocket from "ws";
 import type { Pool } from "pg";
 import {
+  ConnectorApprovalRequestSchema,
   ConnectorEventsSchema,
   ConnectorFrameSchema,
   ConnectorHelloSchema,
   type CommandResult,
 } from "../../shared/src/schemas.js";
 import { verifyCredential } from "./routes.js";
+import { sendApprovalDecision } from "./approval-commands.js";
+import { auditLog } from "./audit.js";
 import type { DashboardBroadcaster } from "./dashboard.js";
 import type { EventPipeline } from "./event-pipeline.js";
 import type { PresenceLease, PresenceTracker } from "./presence.js";
@@ -97,7 +100,7 @@ function handleConnector(
     clearTimeout(helloTimeout);
     if (heartbeat) clearInterval(heartbeat);
     pipeline.metrics.wsConnections.dec({ kind: "connector" });
-    connectorSockets.delete(agentId);
+    if (connectorSockets.get(agentId) === socket) connectorSockets.delete(agentId);
     if (lease) void presence.disconnect(lease).catch(() => undefined);
   };
 
@@ -157,17 +160,42 @@ function handleConnector(
         }
         greeted = true;
         clearTimeout(helloTimeout);
+        const tokenHash = createHash("sha256").update(token).digest("hex");
+        await pool.query("UPDATE credentials SET last_used_at = now() WHERE token_hash = $1", [tokenHash]);
+        const expectedAgentSeq = await pipeline.expectedSequence(agentId);
+        if (socket.readyState !== socket.OPEN) return;
+        const policyClient = await pool.connect();
+        let policyLock = false;
+        try {
+          await policyClient.query("SELECT pg_advisory_lock($1)", [1095193936]);
+          policyLock = true;
+          const policies = await policyClient.query(
+            "SELECT agent_id AS \"agentId\", tool_pattern AS \"toolPattern\", decision, priority FROM policies WHERE agent_id IS NULL OR agent_id = $1 ORDER BY priority",
+            [agentId],
+          );
+          if (socket.readyState !== socket.OPEN) return;
+          connectorSockets.set(agentId, socket);
+          socket.send(JSON.stringify({ t: "ready", expectedAgentSeq, heartbeatSec: 10 }));
+          socket.send(JSON.stringify({ t: "policies", policies: policies.rows }));
+        } finally {
+          if (policyLock) await policyClient.query("SELECT pg_advisory_unlock($1)", [1095193936]).catch(() => undefined);
+          policyClient.release();
+        }
         const newLease = await presence.connect(agentId);
         if (socket.readyState !== socket.OPEN) {
           await presence.disconnect(newLease);
           return;
         }
         lease = newLease;
-        connectorSockets.set(agentId, socket);
-        const tokenHash = createHash("sha256").update(token).digest("hex");
-        await pool.query("UPDATE credentials SET last_used_at = now() WHERE token_hash = $1", [tokenHash]);
-        const expectedAgentSeq = await pipeline.expectedSequence(agentId);
-        socket.send(JSON.stringify({ t: "ready", expectedAgentSeq, heartbeatSec: 10 }));
+        const decided = await pool.query<{ id: string; state: "approved" | "denied" | "expired"; decided_by: string | null }>(
+          "SELECT id, state, decided_by FROM approvals WHERE agent_id = $1 AND state <> 'pending' AND decision_delivered_at IS NULL ORDER BY requested_at",
+          [agentId],
+        );
+        for (const approval of decided.rows) {
+          const decision = approval.state === "approved" ? "approved" : "denied";
+          await sendApprovalDecision(pool, socket, agentId, approval.id, decision, approval.decided_by);
+        }
+        if (socket.readyState !== socket.OPEN) return;
         heartbeat = setInterval(() => {
           missedHeartbeats += 1;
           if (missedHeartbeats >= 3) {
@@ -194,6 +222,34 @@ function handleConnector(
     }
     if (frame.t === "result") {
       onCommandResult(agentId, frame.result);
+      return;
+    }
+    if (frame.t === "approval_request") {
+      const parsed = ConnectorApprovalRequestSchema.safeParse(frame);
+      if (!parsed.success) return;
+      const { request } = parsed.data;
+      const ttl = process.env.NODE_ENV === "test" ? Number(process.env.AH_APPROVAL_TTL_SECONDS ?? "600") : 600;
+      const ttlSeconds = Number.isSafeInteger(ttl) && ttl > 0 ? Math.min(ttl, 600) : 600;
+      void pool.query<{ id: string; expires_at: Date }>(
+        `INSERT INTO approvals (id, agent_id, task_id, tool_name, input, reason, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 * interval '1 second'))
+         ON CONFLICT (id) DO NOTHING RETURNING id, expires_at`,
+        [request.approvalId, agentId, request.taskId, request.tool, JSON.stringify(request.input), request.reason, ttlSeconds],
+      ).then(async (inserted) => {
+        const row = inserted.rows[0];
+        if (row) {
+          await auditLog(pool, "agent", "approval_request", request.approvalId, {
+            agent_id: agentId, task_id: request.taskId, tool: request.tool,
+          }, agentId);
+          await pipeline.recordApprovalRequested(agentId, request.taskId, {
+            approvalId: request.approvalId,
+            tool: request.tool,
+            input: request.input,
+            reason: request.reason,
+            expiresAt: new Date(row.expires_at).toISOString(),
+          });
+        }
+      }).catch(() => socket.close(1011, "approval request failed"));
       return;
     }
     if (frame.t !== "events") return;
