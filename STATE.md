@@ -27,6 +27,15 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 - Wired into `packages/connector/src/main.ts` selected by `config.kind === "opencode"`; `AgentAdapter` gained `setPolicies`.
 - `scripts/verify` passes: typecheck, lint, tests, build.
 
+## Acceptance checks (M7)
+- task — live `opencode serve` + `startTask` — blocked (no OpenCode provider API key; fixtures are schema-accurate approximations)
+- events — live `event.subscribe()` mapping — blocked (live events need a model/API key; contract test covers mapping, 4 tests pass)
+- interrupt (session abort) — `session.interrupt({sessionID})` — blocked (needs live agent; implemented per spike-verified API)
+- approval allow and deny — `permission.reply({sessionID,requestID,decision})` `once`/`reject` — blocked (needs live permission request; code path implemented)
+- stop() ends child within 5s — SIGTERM + 5s grace + SIGKILL — blocked (needs live agent; grace-period logic implemented)
+- server password never in logs — stdio: "ignore" on spawn — PASS (code-level guarantee)
+- scripts/verify PASS — `bash scripts/verify` — PASS (typecheck, lint, tests, build)
+
 ## Spec deviations
 - OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Exact updates: `OPENCODE_SERVER_PASSWORD` -> `OPENCODE_PASSWORD`; `/api/health` -> `/api/info`; bearer -> Basic auth; `cwd` -> omit (`location.directory` returns 500); `session.abort` -> `session.interrupt`; permission response -> `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4; live events need a model/API key.
 - M5 spec 10.4: `agentId` required in agent config; connector does not derive it from `agentName`.
@@ -46,6 +55,3 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 ## Blocked
 - Docker runtime, live Claude acceptance for M5/M6, full Playwright acceptance, 30s network-cut recovery, 20-producer load acceptance remain unverified.
 - M7 live OpenCode acceptance (task, events, interrupt, approval allow/deny, stop < 5s) requires an OpenCode provider API key configured via `opencode /models`; not available in this environment, so fixtures are schema-accurate approximations.
-
-## Next step
-Run `/finish M7-opencode-adapter using the plan`. After that, proceed to M8 MCP gateway.
