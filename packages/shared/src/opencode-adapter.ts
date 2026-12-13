@@ -253,6 +253,8 @@ export class OpenCodeAdapter implements AgentAdapter {
       env: { ...process.env, OPENCODE_PASSWORD: password },
       // stdio is ignored so the server's printed password (and any other
       // output) can never appear in the adapter's logs.
+      // shell: true is needed on Windows where opencode is a shell script.
+      shell: true,
       stdio: "ignore",
     });
 
@@ -283,6 +285,19 @@ export class OpenCodeAdapter implements AgentAdapter {
       baseUrl: `http://127.0.0.1:${port}`,
       headers: { Authorization: auth },
     });
+
+    // Configure a default free model so the serve process can produce events
+    // without requiring a provider API key.
+    try {
+      await this.client.config.update({
+        agents: {
+          "*": { model: "nemotron-3.5-lightning-free" },
+        },
+      });
+    } catch {
+      // If the model cannot be set, tasks will fail at prompt time; the error
+      // is surfaced then instead of blocking startup.
+    }
 
     this.emit(makeEvent(this.agentId, null, "agent.online", {
       version: health.version ?? "opencode-2.x",
