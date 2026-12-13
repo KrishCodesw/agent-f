@@ -19,7 +19,8 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
- M4 done (M3, M2, M1 done)
+ M5 implemented: ClaudeCodeAdapter (spec 10.2) with streaming prompt queue, canUseTool (ask denied with approvals_not_enabled until M6), session resume via `resume`, interrupt with 5s abort, SDK→event mapping exported as `mapSDKMessage`; runner/connector program entry (spec 10.4) reading agents.d/*.yaml or --config with SIGHUP reload, one adapter + socket per agent; contract fixtures + tests in packages/shared/fixtures/claude-code and packages/shared/test. `scripts/verify` PASS.
+ Live/real-run acceptance NOT met: ANTHROPIC_API_KEY has insufficient credit (real Claude Code query returns "Credit balance is too low"), so real event streams and a real dashboard task run cannot be recorded or verified. Compose runner hardening (spec 12.3) deferred with Docker to M10 per existing decision.
 
 ## Checkpoint
 M2 connector, event queue, WebSocket routes, presence, retention, and load emitter implemented; review fixes applied and `scripts/verify` passes with local PostgreSQL. The remaining 20-producer load acceptance is for M10.
