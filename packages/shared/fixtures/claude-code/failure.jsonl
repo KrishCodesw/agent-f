@@ -1,0 +1,1 @@
+{"type":"result","subtype":"error","duration_ms":800,"duration_api_ms":700,"is_error":true,"num_turns":1,"result":"","stop_reason":"error","error":"API error: rate limited","total_cost_usd":0.00010,"usage":{"input_tokens":5,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"modelUsage":{},"session_id":"f47ac10b-58cc-4372-a567-0e02b2c3d522"}

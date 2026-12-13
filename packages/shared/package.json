@@ -10,6 +10,7 @@
     "build": "corepack pnpm --dir ../.. run build"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
     "zod": "^4.6.7"
   }
 }
