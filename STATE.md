@@ -11,7 +11,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M2 | Event pipeline | done |
 | M3 | Commands and tasks | done |
 | M4 | Dashboard | done |
-| M5 | Claude Code adapter and runner | todo |
+| M5 | Claude Code adapter and runner | done |
 | M6 | Approvals and policy | todo |
 | M7 | OpenCode adapter | todo |
 | M8 | MCP gateway | todo |
