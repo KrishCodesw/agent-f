@@ -28,6 +28,7 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 - `scripts/verify` passes: typecheck, lint, tests, build.
 
 M8 MCP gateway implementation is in progress. Added `@modelcontextprotocol/sdk`, mounted authenticated Streamable HTTP at `/mcp`, implemented six zod-validated tools, agent event mapping, task/message queues, approval waits, lane C presence, and rate limiting. `scripts/verify` passes after repairing local package links and `scripts/db` psql option order.
+- Verification issue: `node_modules/.modules.yaml` pointed at AppData while pnpm selected `.pnpm-store/v10` for this checkout. A frozen-lockfile reinstall now uses the local store. `@types/node` and both NodeNext TypeScript configs were already correct.
 
 ## Acceptance checks (M7)
 - task — live `opencode serve` + `startTask` — blocked (no OpenCode provider API key; fixtures are schema-accurate approximations)
