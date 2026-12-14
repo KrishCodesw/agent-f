@@ -180,6 +180,7 @@ export function registerMcpGateway(
       try {
         await client.query("BEGIN");
         transactionOpen = true;
+        await client.query("SELECT id FROM agents WHERE id = $1 FOR UPDATE", [session.agentId]);
         const running = await client.query<{ id: string }>(
           "SELECT id FROM tasks WHERE agent_id = $1 AND state = 'running' LIMIT 1",
           [session.agentId],
@@ -198,19 +199,6 @@ export function registerMcpGateway(
             );
           }
         }
-        const messages = await client.query<{ id: string; body: string; created_at: Date }>(
-          `SELECT id, body, created_at FROM messages
-           WHERE agent_id = $1 AND direction = 'operator_to_agent' AND delivered_at IS NULL
-           ORDER BY created_at, id LIMIT 100 FOR UPDATE SKIP LOCKED`,
-          [session.agentId],
-        );
-        const ids = messages.rows.map((message) => message.id);
-        if (ids.length) await client.query("UPDATE messages SET delivered_at = now() WHERE id = ANY($1::uuid[])", [ids]);
-        operatorMessages = messages.rows.map((message) => ({
-          id: message.id,
-          text: message.body,
-          createdAt: new Date(message.created_at).toISOString(),
-        }));
         await client.query("COMMIT");
         transactionOpen = false;
       } catch (error) {
@@ -219,7 +207,35 @@ export function registerMcpGateway(
       } finally {
         client.release();
       }
-      if (task) await appendAgentEvent(session, "task.started", { prompt: task.prompt }, task.id);
+      if (task) {
+        try {
+          await appendAgentEvent(session, "task.started", { prompt: task.prompt }, task.id);
+        } catch (error) {
+          await pool.query(
+            "UPDATE tasks SET state = 'queued', started_at = NULL WHERE id = $1 AND state = 'running'",
+            [task.id],
+          ).catch(() => undefined);
+          throw error;
+        }
+      }
+      const delivered = await pool.query<{ id: string; body: string; created_at: Date }>(
+        `WITH pending AS (
+           SELECT id FROM messages
+           WHERE agent_id = $1 AND direction = 'operator_to_agent' AND delivered_at IS NULL
+           ORDER BY created_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE messages AS message SET delivered_at = now()
+         FROM pending WHERE message.id = pending.id
+         RETURNING message.id, message.body, message.created_at`,
+        [session.agentId],
+      );
+      operatorMessages = delivered.rows
+        .sort((left, right) => left.created_at.getTime() - right.created_at.getTime() || left.id.localeCompare(right.id))
+        .map((message) => ({
+          id: message.id,
+          text: message.body,
+          createdAt: new Date(message.created_at).toISOString(),
+        }));
       return textResult(task ? { taskId: task.id, prompt: task.prompt, operatorMessages } : { taskId: "none", operatorMessages });
     });
 

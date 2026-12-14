@@ -159,10 +159,14 @@ describeWithDatabase("M8 MCP gateway integration", () => {
     expect(decision.status).toBe(200);
     expect(JSON.parse(textOf(await pendingApproval))).toEqual({ decision: "approved" });
 
-    expect(JSON.parse(textOf(await client.callTool({
+    const completion = await client.callTool({
       name: "complete_task",
       arguments: { taskId, outcome: "succeeded", summary: "done" },
-    })))).toEqual({ ok: true });
+    });
+    expect(completion.isError).toBeFalsy();
+    expect(JSON.parse(textOf(completion))).toEqual({ ok: true });
+    const completedTask = await pool!.query<{ state: string }>("SELECT state FROM tasks WHERE id = $1", [taskId]);
+    expect(completedTask.rows[0]?.state).toBe("succeeded");
     const events = await pool!.query<{ type: string; source: string }>(
       "SELECT type, source FROM events WHERE agent_id = $1 ORDER BY seq",
       [agentId],
@@ -172,6 +176,63 @@ describeWithDatabase("M8 MCP gateway integration", () => {
     ]));
     expect(events.rows.filter((event) => ["task.started", "agent.status", "message.final", "task.finished"].includes(event.type)).every((event) => event.source === "agent")).toBe(true);
   }, 15_000);
+
+  it("serializes concurrent task claims for one MCP agent", async () => {
+    const activeBefore = await pool!.query<{ id: string }>(
+      "SELECT id FROM tasks WHERE agent_id = $1 AND state = 'running'",
+      [agentId],
+    );
+    expect(activeBefore.rows).toHaveLength(0);
+    const queued = await pool!.query<{ id: string }>(
+      `INSERT INTO tasks (agent_id, prompt, created_by)
+       VALUES ($1, 'concurrent task one', $2), ($1, 'concurrent task two', $2) RETURNING id`,
+      [agentId, operatorId],
+    );
+    const results = await Promise.all([
+      client.callTool({ name: "get_next_task", arguments: {} }),
+      client.callTool({ name: "get_next_task", arguments: {} }),
+    ]);
+    const claimed = results.map((result) => JSON.parse(textOf(result)) as { taskId: string });
+    const claimedIds = claimed.filter((result) => result.taskId !== "none").map((result) => result.taskId);
+    expect(claimedIds).toHaveLength(1);
+    const runningId = claimedIds[0]!;
+    const remainingId = queued.rows.find((task) => task.id !== runningId)!.id;
+
+    await client.callTool({ name: "complete_task", arguments: { taskId: runningId, outcome: "succeeded", summary: "done" } });
+    const next = JSON.parse(textOf(await client.callTool({ name: "get_next_task", arguments: {} }))) as { taskId: string };
+    expect(next.taskId).toBe(remainingId);
+    await client.callTool({ name: "complete_task", arguments: { taskId: remainingId, outcome: "succeeded", summary: "done" } });
+  }, 10_000);
+
+  it("leaves operator messages undelivered when task-start event recording fails", async () => {
+    const prompt = `m8-event-failure-${randomUUID()}`;
+    const task = await pool!.query<{ id: string }>(
+      "INSERT INTO tasks (agent_id, prompt, created_by) VALUES ($1, $2, $3) RETURNING id",
+      [agentId, prompt, operatorId],
+    );
+    const message = await pool!.query<{ id: string }>(
+      `INSERT INTO messages (agent_id, direction, via, body, operator_id)
+       VALUES ($1, 'operator_to_agent', 'text', 'keep for retry', $2) RETURNING id`,
+      [agentId, operatorId],
+    );
+    const ingest = vi.spyOn(hub.eventPipeline, "ingest").mockResolvedValue({
+      kind: "reject",
+      code: "test_reject",
+      expectedAgentSeq: 1,
+    });
+    try {
+      const result = await client.callTool({ name: "get_next_task", arguments: {} });
+      expect(result.isError).toBe(true);
+    } finally {
+      ingest.mockRestore();
+    }
+    const state = await pool!.query<{ state: string }>("SELECT state FROM tasks WHERE id = $1", [task.rows[0]!.id]);
+    const delivered = await pool!.query<{ delivered_at: Date | null }>("SELECT delivered_at FROM messages WHERE id = $1", [message.rows[0]!.id]);
+    expect(state.rows[0]?.state).toBe("queued");
+    expect(delivered.rows[0]?.delivered_at).toBeNull();
+    await pool!.query("DELETE FROM tasks WHERE id = $1", [task.rows[0]!.id]);
+    await pool!.query("DELETE FROM messages WHERE id = $1", [message.rows[0]!.id]);
+  }, 10_000);
 
   it("marks an idle lane C agent offline after 120 seconds and closes revoked credentials", async () => {
     await pool!.query("UPDATE agents SET last_seen_at = now() - interval '121 seconds' WHERE id = $1", [agentId]);
