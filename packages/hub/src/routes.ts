@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Pool, type QueryResult } from "pg";
-import { createHash, randomBytes, getRandomValues } from "node:crypto";
+import { createHash, randomBytes, getRandomValues, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   verifyPassword,
@@ -19,9 +19,11 @@ import type { DashboardBroadcaster } from "./dashboard.js";
 import type { EventPipeline } from "./event-pipeline.js";
 import type { PresenceTracker } from "./presence.js";
 import type { CommandTracker } from "./commands.js";
-import type WebSocket from "ws";
+import WebSocket from "ws";
 import type { Command, CommandResult } from "../../shared/src/schemas.js";
+import type { HubConfig } from "./config.js";
 import { sendApprovalDecision } from "./approval-commands.js";
+import { AccessToken, VideoGrant } from "livekit-server-sdk";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -69,6 +71,37 @@ function requireCsrf(request: FastifyRequest, reply: FastifyReply): Promise<void
   })();
 }
 
+  // Spec 8.1: commandId is a UUID v7 created by the hub.
+  function uuidv7(): string {
+    const bytes = getRandomValues(new Uint8Array(16));
+    const ms = Date.now();
+    // 48-bit timestamp (big-endian) in the first 6 bytes.
+    bytes[0]! = (ms >> 40) & 0xff;
+    bytes[1]! = (ms >> 32) & 0xff;
+    bytes[2]! = (ms >> 24) & 0xff;
+    bytes[3]! = (ms >> 16) & 0xff;
+    bytes[4]! = (ms >> 8) & 0xff;
+    bytes[5]! = ms & 0xff;
+    // Version 7 in the high nibble of byte 6; RFC variant (10xx) in byte 8.
+    bytes[6]! = (bytes[6]! & 0x0f) | 0x70;
+    bytes[8]! = (bytes[8]! & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => (b ?? 0).toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  function commandFor(agentId: string, operatorId: string, type: Command["type"], payload: Record<string, unknown>): Command {
+    return {
+      schemaVersion: 1,
+      commandId: uuidv7(),
+      agentId,
+      type,
+      issuedAt: new Date().toISOString(),
+      issuedBy: operatorId,
+      payload,
+    };
+  }
+
+
 export function registerRoutes(
   server: FastifyInstance,
   pool: Pool,
@@ -79,6 +112,7 @@ export function registerRoutes(
   presence: PresenceTracker,
   commandTracker: CommandTracker,
   sockets: CommandSocketRegistry,
+  config: HubConfig,
 ): void {
   // ------------------------------------------------------------------ auth
   server.post<{ Body: { email?: unknown; password?: unknown; code?: unknown } }>(
@@ -653,36 +687,6 @@ export function registerRoutes(
     return (result.rowCount ?? 0) > 0;
   }
 
-  // Spec 8.1: commandId is a UUID v7 created by the hub.
-  function uuidv7(): string {
-    const bytes = getRandomValues(new Uint8Array(16));
-    const ms = Date.now();
-    // 48-bit timestamp (big-endian) in the first 6 bytes.
-    bytes[0]! = (ms >> 40) & 0xff;
-    bytes[1]! = (ms >> 32) & 0xff;
-    bytes[2]! = (ms >> 24) & 0xff;
-    bytes[3]! = (ms >> 16) & 0xff;
-    bytes[4]! = (ms >> 8) & 0xff;
-    bytes[5]! = ms & 0xff;
-    // Version 7 in the high nibble of byte 6; RFC variant (10xx) in byte 8.
-    bytes[6]! = (bytes[6]! & 0x0f) | 0x70;
-    bytes[8]! = (bytes[8]! & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (b) => (b ?? 0).toString(16).padStart(2, "0")).join("");
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  }
-
-  function commandFor(agentId: string, operatorId: string, type: Command["type"], payload: Record<string, unknown>): Command {
-    return {
-      schemaVersion: 1,
-      commandId: uuidv7(),
-      agentId,
-      type,
-      issuedAt: new Date().toISOString(),
-      issuedBy: operatorId,
-      payload,
-    };
-  }
-
   server.post<{ Params: { id: string }; Body: { prompt?: unknown } }>(
     "/agents/:id/tasks",
     { preHandler: [requireRole(["operator", "admin"]), requireCsrf] },
@@ -844,6 +848,110 @@ export function registerRoutes(
     },
   );
 
+  // ---------------------------------------------------------------- voice
+  // Spec 13 step 2: POST /v1/voice/token mints a LiveKit access token for a voice call.
+  server.post<{ Body: { agentId?: unknown } }>(
+    "/voice/token",
+    { preHandler: [requireRole(["operator", "admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { agentId } = request.body;
+      const parsed = z.string().uuid().safeParse(agentId);
+      if (!parsed.success) {
+        reply.code(400).send(problem("invalid_request", "A valid agent id is required", 400));
+        return;
+      }
+      const operatorId = request.operator!.id;
+      const agent = await pool.query<{ id: string; state: string; disabled_at: Date | null }>(
+        "SELECT id, state, disabled_at FROM agents WHERE id = $1",
+        [parsed.data],
+      );
+      const row = agent.rows[0];
+      if (!row) {
+        reply.code(404).send(problem("not_found", "Agent not found", 404));
+        return;
+      }
+      if (row.disabled_at !== null) {
+        reply.code(409).send(problem("agent_disabled", "Agent is disabled", 409));
+        return;
+      }
+      // Spec 13.3 rule 3: one active call per operator and per agent.
+      const active = await pool.query<{ id: string }>(
+        `SELECT id FROM voice_sessions
+         WHERE (operator_id = $1 OR agent_id = $2) AND ended_at IS NULL
+         LIMIT 1`,
+        [operatorId, parsed.data],
+      );
+      if ((active.rowCount ?? 0) > 0) {
+        reply.code(409).send(problem("call_exists", "A voice call is already active for this operator or agent", 409));
+        return;
+      }
+      const roomName = `voice-${randomUUID()}`;
+      const insert = await pool.query<{ id: string }>(
+        "INSERT INTO voice_sessions (operator_id, agent_id, room_name) VALUES ($1, $2, $3) RETURNING id",
+        [operatorId, parsed.data, roomName],
+      );
+      const sessionId = insert.rows[0]!.id;
+      // Spec 13 step 2: 10-minute LiveKit token, join + publish audio + subscribe.
+      const accessToken = new AccessToken(config.LIVEKIT_API_KEY, config.LIVEKIT_API_SECRET, {
+        identity: operatorId,
+        ttl: 600,
+      });
+      accessToken.addGrant({
+        room: roomName,
+        roomJoin: true,
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+      } as VideoGrant);
+      const token = await accessToken.toJwt();
+      // Spec 13 step 3: tell the gateway to join the room.
+      if (config.VOICE_GATEWAY_URL) {
+        try {
+          await fetch(`${config.VOICE_GATEWAY_URL}/rooms`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ room: roomName, agentId: parsed.data, operatorId }),
+          });
+        } catch (error) {
+          await pool.query("UPDATE voice_sessions SET ended_at = now() WHERE id = $1", [sessionId]);
+          request.log.error({ err: error }, "Voice gateway unreachable");
+          reply.code(502).send(problem("voice_gateway_unavailable", "Voice gateway is not reachable", 502));
+          return;
+        }
+      }
+      await auditLog(pool, "operator", "voice_call_create", sessionId, {
+        agent_id: parsed.data,
+        room: roomName,
+      });
+      reply.send({ token, roomName });
+    },
+  );
+
+  server.delete<{ Params: { id: string } }>(
+    "/voice/sessions/:id",
+    { preHandler: [requireRole(["operator", "admin"]), requireCsrf] },
+    async (request, reply) => {
+      const { id } = request.params;
+      if (!z.string().uuid().safeParse(id).success) {
+        reply.code(400).send(problem("invalid_request", "A valid session id is required", 400));
+        return;
+      }
+      const isAdmin = request.operator!.role === "admin";
+      const result = await pool.query<{ operator_id: string; ended_at: Date | null }>(
+        `UPDATE voice_sessions SET ended_at = now()
+         WHERE id = $1 AND ended_at IS NULL AND ($2 OR operator_id = $3)
+         RETURNING operator_id`,
+        [id, isAdmin, request.operator!.id],
+      );
+      if (result.rowCount === 0) {
+        reply.code(404).send(problem("not_found", "Voice session not found or already ended", 404));
+        return;
+      }
+      await auditLog(pool, "operator", "voice_call_end", id, {}, request.operator!.id);
+      reply.send({ ok: true });
+    },
+  );
+
   registerWebSocketRoutes(
     server,
     pool,
@@ -878,4 +986,141 @@ export async function verifyCredential(
   if (row.revoked_at !== null) return null;
   if (new Date(row.expires_at) <= new Date()) return null;
   return { agentId: row.agent_id, kind: row.kind };
+}
+
+// ------------------------------------------------------- internal voice
+// Spec 13.1: internal interfaces (bearer INTERNAL_TOKEN), never routed by Caddy.
+function requireInternalToken(internalToken: string): (request: FastifyRequest, reply: FastifyReply) => void {
+  return (request: FastifyRequest, reply: FastifyReply): void => {
+    const authorization = headerString(request.headers.authorization);
+    if (authorization !== `Bearer ${internalToken}`) {
+      reply.code(401).send(problem("unauthenticated", "Invalid internal token", 401));
+      return;
+    }
+  };
+}
+
+export function registerVoiceInternalRoutes(
+  server: FastifyInstance,
+  pool: Pool,
+  eventPipeline: EventPipeline,
+  commandTracker: CommandTracker,
+  internalToken: string,
+): void {
+  // Spec 13 step 7 / 13.1: gateway sends transcribed text to the hub.
+  server.post<{ Body: { agentId?: unknown; operatorId?: unknown; text?: unknown } }>(
+    "/internal/voice/messages",
+    { preHandler: [requireInternalToken(internalToken)] },
+    async (request, reply) => {
+      const schema = z.object({
+        agentId: z.string().uuid(),
+        operatorId: z.string().uuid(),
+        text: z.string().min(1),
+      });
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) {
+        reply.code(400).send(problem("invalid_request", "agentId, operatorId and text are required", 400));
+        return;
+      }
+      const { agentId, operatorId, text } = parsed.data;
+      const agent = await pool.query<{ id: string; state: string; lane: string }>(
+        "SELECT id, state, lane FROM agents WHERE id = $1",
+        [agentId],
+      );
+      const row = agent.rows[0];
+      if (!row) {
+        reply.code(404).send(problem("not_found", "Agent not found", 404));
+        return;
+      }
+      if (row.state === "offline") {
+        reply.code(409).send(problem("agent_offline", "Agent is offline", 409));
+        return;
+      }
+      await pool.query(
+        "INSERT INTO messages (agent_id, direction, via, body, operator_id) VALUES ($1, $2, $3, $4, $5)",
+        [agentId, "operator_to_agent", "voice", text, operatorId],
+      );
+      if (row.state === "idle") {
+        const taskResult = await pool.query<{ id: string }>(
+          "INSERT INTO tasks (agent_id, prompt, created_by) VALUES ($1, $2, $3) RETURNING id",
+          [agentId, text, operatorId],
+        );
+        const taskId = taskResult.rows[0]!.id;
+        if (row.lane === "C") {
+          await auditLog(pool, "operator", "task_queue", taskId, { agent_id: agentId, operator_id: operatorId }, operatorId);
+          reply.code(202).send({ id: taskId, state: "queued" });
+          return;
+        }
+        const command = commandFor(agentId, operatorId, "start_task", { taskId, prompt: text });
+        try {
+          await commandTracker.send(agentId, command, taskId);
+          await auditLog(pool, "operator", "command", taskId, {
+            command_id: command.commandId,
+            type: command.type,
+            agent_id: agentId,
+            operator_id: operatorId,
+          });
+          reply.code(202).send({ id: taskId, state: "queued" });
+        } catch (error) {
+          await pool.query("UPDATE tasks SET state = $2, finished_at = now(), summary = $3 WHERE id = $1", [
+            taskId,
+            "failed",
+            error instanceof Error ? error.message : String(error),
+          ]);
+          await auditLog(pool, "operator", "command", taskId, {
+            command_id: command.commandId,
+            type: command.type,
+            agent_id: agentId,
+            operator_id: operatorId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          reply.code(504).send(problem("command_timeout", "Command result not received in time", 504));
+        }
+        return;
+      }
+      if (row.state !== "working") {
+        reply.code(409).send(problem("agent_not_ready", "Agent is not ready for a voice message", 409));
+        return;
+      }
+      const command = commandFor(agentId, operatorId, "send_message", { text, via: "voice" });
+      try {
+        await commandTracker.send(agentId, command);
+        await auditLog(pool, "operator", "command", agentId, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+        });
+        reply.code(202).send({ ok: true });
+      } catch (error) {
+        await auditLog(pool, "operator", "command", agentId, {
+          command_id: command.commandId,
+          type: command.type,
+          agent_id: agentId,
+          operator_id: operatorId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        reply.code(504).send(problem("command_timeout", "Command result not received in time", 504));
+      }
+    },
+  );
+
+  // Spec 13.1: hub streams message.final and approval.requested events to the gateway.
+  server.get(
+    "/internal/voice/events",
+    { websocket: true, preHandler: [requireInternalToken(internalToken)] },
+    (socket, request) => {
+      const query = request.query as { agentId?: unknown } | undefined;
+      const agentId = query !== undefined && typeof query.agentId === "string" ? query.agentId : "";
+      if (!z.string().uuid().safeParse(agentId).success) {
+        socket.close(1008, "agentId is required");
+        return;
+      }
+      const unsubscribe = eventPipeline.subscribeVoice(agentId, (stored) => {
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(stored.event));
+      });
+      socket.on("close", unsubscribe);
+      socket.on("error", unsubscribe);
+    },
+  );
 }

@@ -12,6 +12,7 @@
     "check": "corepack pnpm --dir ../.. run typecheck"
   },
   "dependencies": {
+    "livekit-client": "^2.26.3",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
