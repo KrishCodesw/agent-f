@@ -11,6 +11,9 @@ const environmentSchema = z.object({
   INTERNAL_TOKEN: z.string().min(1),
   LIVEKIT_API_KEY: z.string().min(1),
   LIVEKIT_API_SECRET: z.string().min(1),
+  // URL of the voice-gateway service, e.g. http://voice-gateway:8090.
+  // Optional: voice calls are unavailable when it is not configured.
+  VOICE_GATEWAY_URL: z.string().url().optional(),
 });
 
 export type HubConfig = z.infer<typeof environmentSchema>;

@@ -8,7 +8,7 @@ import { runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { parseConfig, type HubConfig } from "./config.js";
-import { registerRoutes } from "./routes.js";
+import { registerRoutes, registerVoiceInternalRoutes } from "./routes.js";
 import { SessionStore, LockoutStore } from "./auth.js";
 import { createEventMetrics, EventPipeline } from "./event-pipeline.js";
 import { DashboardBroadcaster } from "./dashboard.js";
@@ -77,10 +77,11 @@ export function createHub(config: HubConfig) {
             server.log.error({ err: error }, "Approval delivery update failed");
           });
         },
-      });
+      }, config);
     },
     { prefix: "/v1" },
   );
+  registerVoiceInternalRoutes(server, pool, eventPipeline, commandTracker, config.INTERNAL_TOKEN);
 
   server.get("/healthz", async () => ({ status: "ok" }));
   server.get("/readyz", async (_request, reply) => {

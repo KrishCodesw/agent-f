@@ -116,6 +116,8 @@ const FLUSH_DELAY_MS = 20;
 export class EventPipeline {
   private readonly queues = new Map<string, AgentQueue>();
 
+  private readonly voiceSubscribers = new Map<string, Set<(event: StoredEvent) => void>>();
+
   constructor(
     private readonly pool: Pool,
     readonly metrics: EventMetrics,
@@ -300,7 +302,10 @@ export class EventPipeline {
         this.metrics.agents.inc({ state: finalState });
       }
       const committedAt = Date.now();
-      for (const event of stored) this.publish({ ...event, committedAt });
+      for (const event of stored) {
+        this.publish({ ...event, committedAt });
+        this.publishVoice({ ...event, committedAt });
+      }
       return { kind: "ack", upToAgentSeq: expected - 1 };
     } catch (error) {
       this.metrics.dbWriteErrorsTotal.inc();
@@ -360,6 +365,25 @@ export class EventPipeline {
     return currentState;
   }
 
+  subscribeVoice(agentId: string, onEvent: (event: StoredEvent) => void): () => void {
+    let set = this.voiceSubscribers.get(agentId);
+    if (!set) {
+      set = new Set();
+      this.voiceSubscribers.set(agentId, set);
+    }
+    set.add(onEvent);
+    return () => {
+      set.delete(onEvent);
+      if (set.size === 0) this.voiceSubscribers.delete(agentId);
+    };
+  }
+
+  private publishVoice(event: StoredEvent): void {
+    if (event.event.type !== "message.final" && event.event.type !== "approval.requested") return;
+    const set = this.voiceSubscribers.get(event.event.agentId);
+    if (!set) return;
+    for (const cb of set) cb(event);
+  }
   async recordOffline(agentId: string, reason: string): Promise<boolean> {
     const client = await this.pool.connect();
     let transactionOpen = false;
@@ -409,7 +433,10 @@ export class EventPipeline {
       this.metrics.agents.dec({ state: agent.state });
       this.metrics.agents.inc({ state: "offline" });
       const row = inserted.rows[0];
-      if (row) this.publish({ seq: Number(row.seq), event, committedAt: Date.now() });
+      if (row) {
+        this.publish({ seq: Number(row.seq), event, committedAt: Date.now() });
+        this.publishVoice({ seq: Number(row.seq), event, committedAt: Date.now() });
+      }
       return true;
     } catch (error) {
       if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
@@ -488,7 +515,10 @@ export class EventPipeline {
       }
       this.metrics.eventsTotal.inc({ type, lane: agent.lane });
       const row = inserted.rows[0];
-      if (row) this.publish({ seq: Number(row.seq), event, committedAt: Date.now() });
+      if (row) {
+        this.publish({ seq: Number(row.seq), event, committedAt: Date.now() });
+        this.publishVoice({ seq: Number(row.seq), event, committedAt: Date.now() });
+      }
       return true;
     } catch (error) {
       if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
