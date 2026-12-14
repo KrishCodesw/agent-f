@@ -173,6 +173,7 @@ export class UtteranceDetector {
   private state: "silent" | "speaking" = "silent";
   private speechStartedAt = 0;
   private silenceSince = 0;
+  private speechFrameCount = 0;
   private readonly buffer: Int16Array[] = [];
 
   constructor(private readonly callbacks: SpeechCallbacks) {}
@@ -185,12 +186,19 @@ export class UtteranceDetector {
         this.speechStartedAt = now;
         this.buffer.length = 0;
         this.buffer.push(frame.data);
+        this.speechFrameCount = 1;
         this.callbacks.onSpeechStart();
       }
       return;
     }
     this.buffer.push(frame.data);
     const speaking = db > ENERGY_THRESHOLD_DBFS;
+    if (speaking) {
+      this.silenceSince = 0;
+      this.speechFrameCount += 1;
+    } else if (this.silenceSince === 0) {
+      this.silenceSince = now;
+    }
     if (speaking) {
       this.silenceSince = 0;
     } else if (this.silenceSince === 0) {
@@ -203,15 +211,18 @@ export class UtteranceDetector {
   }
 
   private endUtterance(now: number): void {
-    const duration = now - this.speechStartedAt;
+    const speechDurationMs = this.speechFrameCount * FRAME_MS;
+    const wallClockMs = now - this.speechStartedAt;
     this.state = "silent";
     const samples = concatInt16(this.buffer);
     this.buffer.length = 0;
     this.silenceSince = 0;
-    if (duration >= MIN_UTTERANCE_MS && samples.length > 0) {
+    this.speechFrameCount = 0;
+    if (speechDurationMs >= MIN_UTTERANCE_MS && samples.length > 0) {
       this.callbacks.onUtterance(samples, now);
     }
     this.callbacks.onSpeechStop();
+    // wall-clock cut is handled in feed via MAX_UTTERANCE_MS
   }
 }
 
