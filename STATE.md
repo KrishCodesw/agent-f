@@ -14,7 +14,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M5 | Claude Code adapter and runner | done |
 | M6 | Approvals and policy | done |
 | M7 | OpenCode adapter | done |
-| M8 | MCP gateway | todo |
+| M8 | MCP gateway | done |
 | M9 | Voice | todo |
 | M10 | Hardening and release acceptance | todo |
 
@@ -27,6 +27,10 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 - Wired into `packages/connector/src/main.ts` selected by `config.kind === "opencode"`; `AgentAdapter` gained `setPolicies`.
 - `scripts/verify` passes: typecheck, lint, tests, build.
 
+M8 MCP gateway is complete. Added `@modelcontextprotocol/sdk`, mounted authenticated Streamable HTTP at `/mcp`, implemented six zod-validated tools, agent event mapping, task/message queues, approval waits, lane C presence, and rate limiting.
+- Verification fixes: `node_modules/.modules.yaml` pointed at AppData while pnpm selected `.pnpm-store/v10`; a frozen-lockfile reinstall now uses the local store. `@types/node` and both NodeNext TypeScript configs were already correct. Workspace scripts re-ran the whole root test suite once per workspace; `scripts/verify` now calls each root check once.
+- Review fixes: lane C task claims lock the agent row; operator messages are marked delivered after the task-start event succeeds. Vitest files run serially because integration suites share `TEST_DATABASE_URL`.
+
 ## Acceptance checks (M7)
 - task — live `opencode serve` + `startTask` — blocked (no OpenCode provider API key; fixtures are schema-accurate approximations)
 - events — live `event.subscribe()` mapping — blocked (live events need a model/API key; contract test covers mapping, 4 tests pass)
@@ -35,6 +39,12 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 - stop() ends child within 5s — SIGTERM + 5s grace + SIGKILL — blocked (needs live agent; grace-period logic implemented)
 - server password never in logs — stdio: "ignore" on spawn — PASS (code-level guarantee)
 - scripts/verify PASS — `bash scripts/verify` — PASS (typecheck, lint, tests, build)
+
+## Acceptance checks (M8)
+- Official MCP SDK HTTP client calls all six tools; task, messages, event mapping, and operator approval flow pass.
+- Lane C becomes offline after an actual 120-second idle period; revocation invalidates its prior session within 5 seconds (1 ms observed).
+- Claude Code CLI acceptance is unavailable because the `claude` CLI is not installed; automated acceptance uses the official MCP SDK client.
+- `scripts/verify` passes: typecheck, lint, tests, build.
 
 ## Spec deviations
 - OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Exact updates: `OPENCODE_SERVER_PASSWORD` -> `OPENCODE_PASSWORD`; `/api/health` -> `/api/info`; bearer -> Basic auth; `cwd` -> omit (`location.directory` returns 500); `session.abort` -> `session.interrupt`; permission response -> `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4; live events need a model/API key.

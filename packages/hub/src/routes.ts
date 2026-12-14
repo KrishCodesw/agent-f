@@ -623,10 +623,10 @@ export function registerRoutes(
   async function requireAgent(
     request: FastifyRequest,
     reply: FastifyReply,
-  ): Promise<{ id: string; state: string } | null> {
+  ): Promise<{ id: string; state: string; lane: string } | null> {
     const { id } = request.params as { id: string };
-    const result = await pool.query<{ id: string; state: string; disabled_at: Date | null }>(
-      "SELECT id, state, disabled_at FROM agents WHERE id = $1",
+    const result = await pool.query<{ id: string; state: string; lane: string; disabled_at: Date | null }>(
+      "SELECT id, state, lane, disabled_at FROM agents WHERE id = $1",
       [id],
     );
     const agent = result.rows[0];
@@ -706,6 +706,14 @@ export function registerRoutes(
         [agentId, prompt, operatorId],
       );
       const taskId = taskResult.rows[0]!.id;
+      if (agent.lane === "C") {
+        await auditLog(pool, "operator", "task_queue", taskId, {
+          agent_id: agentId,
+          operator_id: operatorId,
+        }, operatorId);
+        reply.code(202).send({ id: taskId, state: "queued" });
+        return;
+      }
       const command = commandFor(agentId, operatorId, "start_task", { taskId, prompt });
       try {
         await commandTracker.send(agentId, command, taskId);
@@ -740,7 +748,7 @@ export function registerRoutes(
       const agent = await requireAgent(request, reply);
       if (!agent) return;
       const { id: agentId } = agent;
-      if (!(await hasRunningTask(agentId))) {
+      if (agent.lane !== "C" && !(await hasRunningTask(agentId))) {
         reply.code(409).send(problem("agent_busy", "Agent has no running task to message", 409));
         return;
       }
@@ -759,6 +767,14 @@ export function registerRoutes(
          VALUES ($1, 'operator_to_agent', $2, $3, $4)`,
         [agentId, via, text, operatorId],
       );
+      if (agent.lane === "C") {
+        await auditLog(pool, "operator", "message_queue", agentId, {
+          agent_id: agentId,
+          operator_id: operatorId,
+        }, operatorId);
+        reply.code(202).send({ ok: true });
+        return;
+      }
       const command = commandFor(agentId, operatorId, "send_message", { text, via });
       try {
         await commandTracker.send(agentId, command);

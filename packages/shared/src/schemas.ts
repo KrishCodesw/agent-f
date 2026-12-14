@@ -138,6 +138,33 @@ export const TaskFinishedPayloadSchema = z.object({
 });
 export type TaskFinishedPayload = z.infer<typeof TaskFinishedPayloadSchema>;
 
+/* ========================================================================
+   9.4 MCP tool inputs
+   ======================================================================== */
+
+export const McpReportStatusInputSchema = z.object({
+  state: z.enum(["idle", "working", "waiting", "error"]),
+  detail: z.string().max(500),
+});
+export const McpBearerTokenSchema = z.string().regex(/^ahm_[A-Za-z0-9_-]{43}$/);
+export const McpSessionIdSchema = z.string().uuid();
+export const McpReportProgressInputSchema = z.object({
+  taskId: z.string().uuid(),
+  text: z.string(),
+});
+export const McpGetNextTaskInputSchema = z.object({});
+export const McpCompleteTaskInputSchema = z.object({
+  taskId: z.string().uuid(),
+  outcome: z.enum(["succeeded", "failed", "cancelled"]),
+  summary: z.string(),
+});
+export const McpSendMessageInputSchema = z.object({ text: z.string().min(1) });
+export const McpRequestApprovalInputSchema = z.object({
+  tool: z.string().min(1),
+  input: z.unknown().refine((value) => value !== undefined),
+  reason: z.string().min(1),
+});
+
 export const ErrorPayloadSchema = z.object({
   code: z.string(),
   message: z.string(),
