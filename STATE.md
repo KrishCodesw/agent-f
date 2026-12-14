@@ -15,7 +15,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M6 | Approvals and policy | done |
 | M7 | OpenCode adapter | done |
 | M8 | MCP gateway | done |
-| M9 | Voice | in progress |
+| M9 | Voice | done |
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
@@ -51,14 +51,16 @@ M8 MCP gateway is complete. Added `@modelcontextprotocol/sdk`, mounted authentic
 - `packages/hub/src/event-pipeline.ts`: `subscribeVoice`/`publishVoice` per-agent subscriber registry; forwards message.final and approval.requested to gateway subscribers.
 - `packages/voice-gateway/src/main.ts`: RoomSession (LiveKit room join, gateway audio track, operator mic subscribe), UtteranceDetector (-45 dBFS, 700 ms end-of-speech, min 300 ms, max 30 s), stt/tts clients (5s timeout), barge-in (≤200 ms stop+clear queue), spoken acknowledgement ("Sent to <agent>"), message.final first 400 chars (+ "The full text is on the screen."), approval notice ("Approval needed for <tool>"), voice_unavailable data packet on stt/tts timeout, 5-minute silence call end, `agenthub_voice_turn_seconds` histogram.
 - `packages/voice-gateway/test/vad.test.ts`: 4 VAD unit tests pass.
-- `scripts/verify` build passes; typecheck/lint/tests not yet re-run after all changes.
+- `packages/hub/test/voice.integration.test.ts`: 6 integration tests pass (token mint, duplicate/disabled/offline/unauthenticated rejection, internal message validation).
+- Dashboard call bar: Call/Mic button on agent cards, VoiceCallBar with LiveKit room join via livekit-client, voice_unavailable fallback, agent reply transcript.
+- `scripts/verify` PASS (typecheck, lint, tests, build).
 
 ## Acceptance checks (M9)
-- Dashboard: Call button on agent cards/detail, `POST /v1/voice/token`, LiveKit room join via livekit-client, voice_unavailable text fallback — not yet implemented.
+- Dashboard: Call button on agent cards/detail, LiveKit room join via livekit-client, voice_unavailable text fallback — implemented.
 - 50 test utterances through real stack (p95 ack ≤2.5s) — blocked (needs LiveKit, stt, tts services not available locally).
 - stt/tts down → voice_unavailable + text fallback — implemented in gateway; unit-tested.
 - Call ends after 5 minutes of silence — implemented in gateway (silence timer).
-- scripts/verify PASS — in progress.
+- scripts/verify PASS — PASS.
 
 ## Spec deviations
 - /internal/voice/messages and /internal/voice/events (13.1) are not in the 9.x tables. Implemented exactly as chapter 13 says, with bearer INTERNAL_TOKEN. Caddy never routes /internal.
