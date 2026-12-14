@@ -17,8 +17,8 @@ run() {
     rc=1
   fi
 }
-run typecheck corepack pnpm -s -r --workspace-concurrency=1 --if-present run typecheck
-run lint corepack pnpm -s -r --workspace-concurrency=1 --if-present run lint
-run test corepack pnpm -s -r --workspace-concurrency=1 --if-present run test
-run build corepack pnpm -s -r --workspace-concurrency=1 --if-present run build
+run typecheck corepack pnpm -s run typecheck
+run lint corepack pnpm -s run lint
+run test corepack pnpm -s run test
+run build corepack pnpm -s run build
 exit "$rc"

@@ -50,6 +50,7 @@ describeWithDatabase("M8 MCP gateway integration", () => {
   let cookies = "";
   let csrf = "";
   let client: Client;
+  let clientTransport: StreamableHTTPClientTransport;
   const clients: Client[] = [];
 
   beforeAll(async () => {
@@ -93,9 +94,10 @@ describeWithDatabase("M8 MCP gateway integration", () => {
 
     client = new Client({ name: "m8-integration-client", version: "1.0.0" });
     clients.push(client);
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    clientTransport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
-    }));
+    });
+    await client.connect(clientTransport);
   });
 
   afterAll(async () => {
@@ -235,13 +237,32 @@ describeWithDatabase("M8 MCP gateway integration", () => {
   }, 10_000);
 
   it("marks an idle lane C agent offline after 120 seconds and closes revoked credentials", async () => {
-    await pool!.query("UPDATE agents SET last_seen_at = now() - interval '121 seconds' WHERE id = $1", [agentId]);
-    await hub.presence.sweep();
-    const offline = await pool!.query<{ state: string }>("SELECT state FROM agents WHERE id = $1", [agentId]);
-    expect(offline.rows[0]?.state).toBe("offline");
+    await vi.waitFor(async () => {
+      const result = await pool!.query<{ state: string }>("SELECT state FROM agents WHERE id = $1", [agentId]);
+      if (result.rows[0]?.state !== "offline") throw new Error("lane C agent is still online");
+    }, { timeout: 135_000, interval: 1000 });
 
+    const sessionId = clientTransport.sessionId;
+    if (!sessionId) throw new Error("MCP client has no session id");
+    const revokedAt = Date.now();
     await pool!.query("UPDATE credentials SET revoked_at = now() WHERE agent_id = $1 AND kind = 'mcp'", [agentId]);
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    await expect(client.callTool({ name: "report_status", arguments: { state: "idle", detail: "after revoke" } })).rejects.toThrow();
-  }, 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 1250));
+    const replacementToken = `ahm_${randomBytes(32).toString("base64url")}`;
+    await pool!.query(
+      "UPDATE credentials SET revoked_at = NULL, token_hash = $2 WHERE agent_id = $1 AND kind = 'mcp'",
+      [agentId, createHash("sha256").update(replacementToken).digest()],
+    );
+    const staleSession = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${replacementToken}`,
+        "MCP-Session-ID": sessionId,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: randomUUID(), method: "ping" }),
+    });
+    expect(staleSession.status).toBe(404);
+    expect(Date.now() - revokedAt).toBeLessThan(5000);
+  }, 145_000);
 });
