@@ -38,7 +38,7 @@ describe("UtteranceDetector", () => {
   });
 
   it("emits an utterance longer than 300 ms after 700 ms silence", () => {
-    let utterances: Int16Array[] = [];
+    const utterances: Int16Array[] = [];
     const d = new UtteranceDetector({
       onSpeechStart: () => {},
       onSpeechStop: () => {},

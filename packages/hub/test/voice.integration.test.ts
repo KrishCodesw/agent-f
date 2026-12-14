@@ -1,10 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 import { generateSync } from "otplib";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createHub } from "../src/server.js";
 import { parseConfig } from "../src/config.js";
@@ -63,22 +60,22 @@ describeWithDatabase("M9 voice integration", () => {
     base = addressOf(hub);
     agentId = randomUUID();
     createdAgentIds.push(agentId);
-    await pool.query("INSERT INTO agents (id, name, kind, lane, host_label, state) VALUES ($1, $2, 'opencode', 'A', 'm9-test', 'idle')", [agentId, `m9-agent-${agentId}`]);
+    await pool!.query("INSERT INTO agents (id, name, kind, lane, host_label, state) VALUES ($1, $2, 'opencode', 'A', 'm9-test', 'idle')", [agentId, `m9-agent-${agentId}`]);
 
     const id = randomUUID();
     const email = `m9-operator-${id}@example.com`;
     createdEmails.push(email);
     const totpSecret = makeTotpSecret();
-    await pool.query("INSERT INTO operators (id, email, password_hash, totp_secret_enc, role) VALUES ($1, $2, $3, $4, 'operator')", [id, email, await hashPassword("M9VoicePass1!"), await encryptTotpSecret(totpSecret)]);
+    await pool!.query("INSERT INTO operators (id, email, password_hash, totp_secret_enc, role) VALUES ($1, $2, $3, $4, 'operator')", [id, email, await hashPassword("M9VoicePass1!"), await encryptTotpSecret(totpSecret)]);
     operator = await login(base, email, totpSecret);
   });
 
   afterAll(async () => {
     await hub?.stop();
     if (pool) {
-      for (const id of createdAgentIds) await pool.query("DELETE FROM agents WHERE id = $1", [id]);
-      if (createdEmails.length) await pool.query("DELETE FROM operators WHERE email = ANY($1)", [createdEmails]);
-      await pool.end();
+      for (const id of createdAgentIds) await pool!.query("DELETE FROM agents WHERE id = $1", [id]);
+      if (createdEmails.length) await pool!.query("DELETE FROM operators WHERE email = ANY($1)", [createdEmails]);
+      await pool!.end();
     }
   });
 
@@ -98,7 +95,7 @@ describeWithDatabase("M9 voice integration", () => {
     const body = await response.json() as { token: string; roomName: string };
     expect(typeof body.token).toBe("string");
     expect(body.roomName.startsWith("voice-")).toBe(true);
-    const row = await pool.query("SELECT ended_at FROM voice_sessions WHERE room_name = $1", [body.roomName]);
+    const row = await pool!.query("SELECT ended_at FROM voice_sessions WHERE room_name = $1", [body.roomName]);
     expect(row.rows[0]?.ended_at).toBeNull();
   });
 
@@ -114,7 +111,7 @@ describeWithDatabase("M9 voice integration", () => {
   it("rejects a voice token for a disabled agent", async () => {
     const disabledId = randomUUID();
     createdAgentIds.push(disabledId);
-    await pool.query("INSERT INTO agents (id, name, kind, lane, host_label, state, disabled_at) VALUES ($1, $2, 'opencode', 'A', 'm9-disabled', 'idle', now())", [disabledId, `m9-disabled-${disabledId}`]);
+    await pool!.query("INSERT INTO agents (id, name, kind, lane, host_label, state, disabled_at) VALUES ($1, $2, 'opencode', 'A', 'm9-disabled', 'idle', now())", [disabledId, `m9-disabled-${disabledId}`]);
     const response = await fetch(`${base}/v1/voice/token`, {
       method: "POST",
       headers: voiceHeaders(),
@@ -126,7 +123,7 @@ describeWithDatabase("M9 voice integration", () => {
   it("rejects a voice token for an offline agent", async () => {
     const offlineId = randomUUID();
     createdAgentIds.push(offlineId);
-    await pool.query("INSERT INTO agents (id, name, kind, lane, host_label, state) VALUES ($1, $2, 'opencode', 'A', 'm9-offline', 'offline')", [offlineId, `m9-offline-${offlineId}`]);
+    await pool!.query("INSERT INTO agents (id, name, kind, lane, host_label, state) VALUES ($1, $2, 'opencode', 'A', 'm9-offline', 'offline')", [offlineId, `m9-offline-${offlineId}`]);
     const response = await fetch(`${base}/v1/voice/token`, {
       method: "POST",
       headers: voiceHeaders(),

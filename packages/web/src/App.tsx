@@ -8,6 +8,8 @@ import Command from "lucide-react/icons/command";
 import Copy from "lucide-react/icons/copy";
 import Filter from "lucide-react/icons/filter";
 import LogOut from "lucide-react/icons/log-out";
+import Mic from "lucide-react/icons/mic";
+import MicOff from "lucide-react/icons/mic-off";
 import Pause from "lucide-react/icons/pause";
 import Play from "lucide-react/icons/play";
 import Plus from "lucide-react/icons/plus";
@@ -20,6 +22,7 @@ import Shield from "lucide-react/icons/shield";
 import Square from "lucide-react/icons/square";
 import X from "lucide-react/icons/x";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react";
+import { Room } from "livekit-client";
 import {
   DashboardFrameSchema,
   type DashboardFrame,
@@ -176,6 +179,14 @@ function App() {
   const [page, setPage] = useState<"fleet" | "admin">("fleet");
   const [appError, setAppError] = useState("");
   const lastSeq = useRef(0);
+  // Voice call state (spec 13).
+  const [callActive, setCallActive] = useState(false);
+  const [callAgent, setCallAgent] = useState<Agent | null>(null);
+  const [callRoomName, setCallRoomName] = useState("");
+  const [callToken, setCallToken] = useState("");
+  const [voiceTranscript, setVoiceTranscript] = useState("");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LiveKit Room type is complex; any is acceptable for a ref.
+  const roomRef = useRef<any>(null);
 
   useEffect(() => {
     let active = true;
@@ -294,6 +305,14 @@ function App() {
           const dashboardEvent: DashboardEvent = { seq: frame.seq, event: frame.event };
           updateAgentFromEvent(dashboardEvent);
           setEvents((current) => [...current, dashboardEvent].slice(-3_000));
+          if (callActive && callAgent && dashboardEvent.event.agentId === callAgent.id && dashboardEvent.event.type === "message.final") {
+            const text = typeof dashboardEvent.event.payload?.text === "string" ? dashboardEvent.event.payload.text : "";
+            if (text.length > 0) {
+              let aloud = text.slice(0, 400);
+              if (text.length > 400) aloud += " The full text is on the screen.";
+              setVoiceTranscript(aloud);
+            }
+          }
         } else if (frame.t === "resync") {
           void resync();
         } else if (frame.t === "ping") {
@@ -319,6 +338,37 @@ function App() {
     };
   }, [operator]);
 
+  const startVoiceCall = async (agent: Agent): Promise<void> => {
+    setVoiceTranscript("");
+    try {
+      const response = await api("/voice/token", {
+        method: "POST",
+        body: JSON.stringify({ agentId: agent.id }),
+        headers: { "X-CSRF-Token": csrfToken },
+      }) as { token: string; roomName: string };
+      setCallAgent(agent);
+      setCallRoomName(response.roomName);
+      setCallToken(response.token);
+      setCallActive(true);
+    } catch {
+      setVoiceTranscript("");
+    }
+  };
+
+  const endVoiceCall = (): void => {
+    setCallActive(false);
+    setCallAgent(null);
+    setCallRoomName("");
+    setCallToken("");
+    setVoiceTranscript("");
+    try {
+      roomRef.current?.disconnect();
+    } catch {
+      // best effort
+    }
+    roomRef.current = null;
+  };
+
   const reloadAgents = async (): Promise<void> => {
     try {
       setAgents(await fetchAgents());
@@ -329,6 +379,7 @@ function App() {
   };
 
   const signOut = async (): Promise<void> => {
+    endVoiceCall();
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
@@ -391,6 +442,15 @@ function App() {
         </header>
 
         {appError && <div className="app-alert" role="alert"><CircleAlert size={16} />{appError}<button onClick={() => setAppError("")} aria-label="Dismiss alert"><X size={15} /></button></div>}
+        {callActive && callAgent && (
+          <VoiceCallBar
+            agent={callAgent}
+            roomName={callRoomName}
+            token={callToken}
+            onEnd={endVoiceCall}
+            voiceTranscript={voiceTranscript}
+          />
+        )}
         <ApprovalQueue csrfToken={csrfToken} canDecide={operator.role !== "viewer"} />
 
         {page === "admin" && canAdmin ? (
@@ -405,7 +465,7 @@ function App() {
             onChanged={reloadAgents}
           />
         ) : (
-          <FleetPage agents={agents} onSelect={setSelectedAgentId} onRefresh={reloadAgents} />
+          <FleetPage agents={agents} onSelect={setSelectedAgentId} onRefresh={reloadAgents} startVoiceCall={startVoiceCall} endVoiceCall={endVoiceCall} callActiveAgentId={callActive ? (callAgent?.id ?? null) : null} />
         )}
       </main>
     </div>
@@ -539,10 +599,13 @@ function Login({ onLogin }: { onLogin: (operator: Operator, csrfToken: string) =
   );
 }
 
-function FleetPage({ agents, onSelect, onRefresh }: {
+function FleetPage({ agents, onSelect, onRefresh, startVoiceCall, endVoiceCall, callActiveAgentId }: {
   agents: Agent[];
   onSelect: (id: string) => void;
   onRefresh: () => Promise<void>;
+  startVoiceCall: (agent: Agent) => Promise<void>;
+  endVoiceCall: () => void;
+  callActiveAgentId: string | null;
 }) {
   const [stateFilter, setStateFilter] = useState("all");
   const [laneFilter, setLaneFilter] = useState("all");
@@ -603,6 +666,11 @@ function FleetPage({ agents, onSelect, onRefresh }: {
                 <span className="mono-value">{formatCost(agent.current_task_cost_usd)}</span>
               </span>
               <span className="agent-state-block"><StateBadge state={agent.state} /><span className="last-seen">Seen {displayTime(agent.last_seen_at)}</span></span>
+              {(!callActiveAgentId || callActiveAgentId !== agent.id) ? (
+                <button className="call-button" onClick={(event) => { event.stopPropagation(); void startVoiceCall(agent); }} title="Start voice call" aria-label="Start voice call"><Mic size={14} /></button>
+              ) : (
+                <button className="call-button call-active" onClick={(event) => { event.stopPropagation(); void endVoiceCall(); }} title="End voice call" aria-label="End voice call"><MicOff size={14} /></button>
+              )}
               <ArrowDown className="row-chevron" size={16} />
             </button>
           ))}
@@ -610,6 +678,77 @@ function FleetPage({ agents, onSelect, onRefresh }: {
       )}
       <div className="fleet-footnote"><span className="live-dot" /> Updates stream live <span className="footnote-divider" /> Snapshot refreshed {new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(now)}</div>
     </section>
+  );
+}
+
+function VoiceCallBar({ agent, roomName, token, onEnd, voiceTranscript }: {
+  agent: Agent;
+  roomName: string;
+  token: string;
+  onEnd: () => void;
+  voiceTranscript: string;
+}) {
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(true);
+  const [error, setError] = useState("");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LiveKit Room type is complex; any is acceptable for a ref.
+  const roomRef = useRef<any>(null);
+
+  useEffect(() => {
+    let active = true;
+    const room = new Room();
+    roomRef.current = room;
+
+    room.on("connected", () => {
+      if (active) { setConnected(true); setConnecting(false); }
+    });
+    room.on("disconnected", () => {
+      if (active) { setConnected(false); setConnecting(false); }
+    });
+    room.on("dataReceived", (payload: Uint8Array) => {
+      try {
+        const message = JSON.parse(new TextDecoder().decode(payload));
+        if (message.type === "error" && message.code === "voice_unavailable") {
+          if (active) setError("Voice services unavailable — showing agent replies as text instead.");
+        }
+      } catch {
+        // ignore malformed data messages
+      }
+    });
+
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${protocol}//${window.location.host}/livekit`;
+    room.connect(wsUrl, token).catch((err: unknown) => {
+      if (active) {
+        setConnecting(false);
+        setError(`Unable to join voice room: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+
+    return () => {
+      active = false;
+      try { room.disconnect(); } catch { /* best effort */ }
+      roomRef.current = null;
+    };
+  }, [roomName, token]);
+
+  return (
+    <div className="voice-call-bar">
+      <div className="voice-call-header">
+        <span className="voice-eyebrow">VOICE CALL</span>
+        <h2 className="voice-agent-name">{agent.name}</h2>
+        <span className={`voice-status-dot ${connected ? "live" : connecting ? "connecting" : "error"}`} />
+        <span className="voice-status-text">{connected ? "Connected" : connecting ? "Connecting…" : error || "Disconnected"}</span>
+        <button className="voice-hangup" onClick={onEnd} title="Hang up" aria-label="Hang up"><X size={14} /></button>
+      </div>
+      {error && <div className="voice-error">{error}</div>}
+      {!error && connected && (
+        <div className="voice-transcript">
+          <span className="voice-label">Agent reply</span>
+          <p className="voice-text">{voiceTranscript || "Listening…"}</p>
+        </div>
+      )}
+    </div>
   );
 }
 

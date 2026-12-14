@@ -15,7 +15,6 @@ import {
   AudioFrame,
 } from "@livekit/rtc-node";
 import WebSocket from "ws";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { z } from "zod";
@@ -81,27 +80,6 @@ function concatInt16(parts: Int16Array[]): Int16Array {
     out.set(part, offset);
     offset += part.length;
   }
-  return out;
-}
-
-function resampleMono16k(samples: Int16Array, sampleRate: number, channels: number): Int16Array {
-  // Downmix to mono and, when needed, decimate to 16 kHz. Good enough for voice.
-  let mono: Int16Array = samples;
-  if (channels > 1) {
-    mono = new Int16Array(samples.length / channels);
-    for (let i = 0, o = 0; i < samples.length; i += channels, o++) {
-      let sum = 0;
-      for (let c = 0; c < channels; c++) sum += samples[i + c] ?? 0;
-      mono[o] = sum / channels;
-    }
-  } else {
-    mono = samples;
-  }
-  if (sampleRate === SAMPLE_RATE) return mono;
-  const ratio = sampleRate / SAMPLE_RATE;
-  const outLen = Math.floor(mono.length / ratio);
-  const out = new Int16Array(outLen);
-  for (let i = 0; i < outLen; i++) out[i] = mono[Math.floor(i * ratio)] ?? 0;
   return out;
 }
 
@@ -212,7 +190,6 @@ export class UtteranceDetector {
 
   private endUtterance(now: number): void {
     const speechDurationMs = this.speechFrameCount * FRAME_MS;
-    const wallClockMs = now - this.speechStartedAt;
     this.state = "silent";
     const samples = concatInt16(this.buffer);
     this.buffer.length = 0;
@@ -230,17 +207,6 @@ export class UtteranceDetector {
 // stt / tts clients (spec 13.1, 13.3 rule 6: 5 second service timeout).
 // ---------------------------------------------------------------------------
 
-async function fetchJson(url: string, body: unknown, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-  return response.json();
-}
-
 async function stt(config: Config, wav: Uint8Array): Promise<string> {
   const signal = AbortSignal.timeout(SERVICE_TIMEOUT_MS);
   const form = new FormData();
@@ -254,7 +220,6 @@ async function stt(config: Config, wav: Uint8Array): Promise<string> {
 
 async function tts(config: Config, text: string): Promise<Uint8Array> {
   const signal = AbortSignal.timeout(SERVICE_TIMEOUT_MS);
-  const response = await fetchJson(config.TTS_URL + "/v1/synthesize", { text }, signal);
   // tts returns a WAV file body; fetchJson parsed JSON, so re-fetch for bytes.
   const raw = await fetch(config.TTS_URL + "/v1/synthesize", {
     method: "POST",
@@ -387,7 +352,6 @@ export class RoomSession {
   private onTrackSubscribed(track: import("@livekit/rtc-node").RemoteTrack): void {
     // Only the operator microphone is transcribed.
     if (String(track.kind ?? "") !== "audio") return;
-    const audio = track as unknown as { addEventListener?: unknown };
     const stream = new AudioStream(track as unknown as import("@livekit/rtc-node").Track, SAMPLE_RATE, CHANNELS);
     const detector = new UtteranceDetector({
       onSpeechStart: () => {
