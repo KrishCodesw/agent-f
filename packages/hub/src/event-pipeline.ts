@@ -352,7 +352,11 @@ export class EventPipeline {
     if (event.type === "approval.decided") return "working";
     if (event.type === "agent.offline") return "offline";
     if (event.type === "error" && event.payload.retryable === false) return "error";
-    if (event.type === "agent.status" && event.payload.state === "idle") return "idle";
+    if (event.type === "agent.status") {
+      const status = event.payload.state;
+      if (status === "idle" || status === "working" || status === "error") return status;
+      if (status === "waiting") return "waiting_approval";
+    }
     return currentState;
   }
 
@@ -367,11 +371,11 @@ export class EventPipeline {
         [agentId],
       );
       const agent = result.rows[0];
+      const timeoutMs = reason === "mcp_timeout" ? 120_000 : reason === "heartbeat_timeout" ? 30_000 : null;
       if (
         !agent ||
         agent.state === "offline" ||
-        (reason === "heartbeat_timeout" && agent.last_seen_at &&
-          Date.now() - new Date(agent.last_seen_at).getTime() < 30_000)
+        (timeoutMs !== null && agent.last_seen_at && Date.now() - new Date(agent.last_seen_at).getTime() < timeoutMs)
       ) {
         await client.query("COMMIT");
         transactionOpen = false;

@@ -17,6 +17,7 @@ import { startApprovalExpiry, startEventRetention } from "./jobs.js";
 import { recordApprovalDecisionResult } from "./approval-commands.js";
 import { CommandTracker } from "./commands.js";
 import { CommandSchema, type Command, type CommandResult } from "../../shared/src/schemas.js";
+import { registerMcpGateway } from "./mcp-gateway.js";
 
 interface ListenOptions {
   host?: string;
@@ -61,6 +62,7 @@ export function createHub(config: HubConfig) {
     (agentId, reason) => eventPipeline.recordOffline(agentId, reason),
     (error) => server.log.error({ err: error }, "Presence sweep failed"),
   );
+  const mcpGateway = registerMcpGateway(server, pool, eventPipeline, presence);
 
   const sessionStore = new SessionStore();
   const lockoutStore = new LockoutStore();
@@ -134,6 +136,7 @@ export function createHub(config: HubConfig) {
 
   async function stop(): Promise<void> {
     presence.stop();
+    await mcpGateway.stop();
     stopRetention?.();
     stopApprovals?.();
     dashboard.closeAll();

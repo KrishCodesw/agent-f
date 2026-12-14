@@ -30,8 +30,8 @@ export class PresenceTracker {
   }
 
   async connect(agentId: string): Promise<PresenceLease> {
-    const result = await this.pool.query<{ lane: string }>(
-      "SELECT lane FROM agents WHERE id = $1",
+    const result = await this.pool.query<{ lane: string; state: string }>(
+      "SELECT lane, state FROM agents WHERE id = $1",
       [agentId],
     );
     const agent = result.rows[0];
@@ -40,7 +40,13 @@ export class PresenceTracker {
     const leases = this.connections.get(agentId) ?? new Set<symbol>();
     leases.add(id);
     this.connections.set(agentId, leases);
-    await this.pool.query("UPDATE agents SET last_seen_at = now() WHERE id = $1", [agentId]);
+    if (agent.lane === "C" && agent.state === "offline") {
+      await this.pool.query("UPDATE agents SET state = 'idle', last_seen_at = now() WHERE id = $1", [agentId]);
+      this.metrics.agents.dec({ state: "offline" });
+      this.metrics.agents.inc({ state: "idle" });
+    } else {
+      await this.pool.query("UPDATE agents SET last_seen_at = now() WHERE id = $1", [agentId]);
+    }
     return { agentId, id, lane: agent.lane };
   }
 
@@ -60,12 +66,15 @@ export class PresenceTracker {
   async sweep(): Promise<void> {
     const lost = await this.pool.query<{ id: string; lane: string }>(
       `SELECT id, lane FROM agents
-       WHERE state <> 'offline' AND last_seen_at < now() - interval '30 seconds'`,
+       WHERE state <> 'offline' AND (
+         (lane IN ('A', 'B') AND last_seen_at < now() - interval '30 seconds') OR
+         (lane = 'C' AND last_seen_at < now() - interval '120 seconds')
+       )`,
     );
     for (const agent of lost.rows) {
-      const recorded = await this.recordOffline(agent.id, "heartbeat_timeout");
+      const recorded = await this.recordOffline(agent.id, agent.lane === "C" ? "mcp_timeout" : "heartbeat_timeout");
       if (recorded) {
-        this.connections.delete(agent.id);
+        if (agent.lane !== "C") this.connections.delete(agent.id);
         this.metrics.agentDisconnectsTotal.inc({ lane: agent.lane });
       }
     }

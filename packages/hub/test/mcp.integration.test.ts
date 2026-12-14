@@ -1,0 +1,186 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { generateSync } from "otplib";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createHub } from "../src/server.js";
+import { parseConfig } from "../src/config.js";
+import { encryptTotpSecret, hashPassword, makeTotpSecret, SESSION_COOKIE } from "../src/auth.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const pool = databaseUrl ? new Pool({ connectionString: databaseUrl }) : undefined;
+const config = databaseUrl ? parseConfig({
+  NODE_ENV: "test",
+  HUB_HOST: "localhost",
+  PORT: "0",
+  METRICS_PORT: "0",
+  DATABASE_URL: databaseUrl,
+  SESSION_SECRET: "test-session-secret-32-bytes-long!!",
+  TOTP_ENC_KEY: "test-totp-encryption-key-32-bytes!!",
+  INTERNAL_TOKEN: "test-internal-token",
+  LIVEKIT_API_KEY: "test-livekit-key",
+  LIVEKIT_API_SECRET: "test-livekit-secret",
+}) : undefined;
+const describeWithDatabase = describe.skipIf(!databaseUrl || !pool || !config);
+
+function addressOf(hub: Awaited<ReturnType<typeof createHub>>): string {
+  const address = hub.server.server.address();
+  if (!address || typeof address === "string") throw new Error("Hub did not bind a TCP port");
+  return `http://127.0.0.1:${(address as AddressInfo).port}`;
+}
+
+function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
+  const parsed = CallToolResultSchema.parse(result);
+  const text = parsed.content.find((part) => part.type === "text")?.text;
+  if (text === undefined) throw new Error("MCP result has no text content");
+  return text;
+}
+
+describeWithDatabase("M8 MCP gateway integration", () => {
+  let hub: Awaited<ReturnType<typeof createHub>>;
+  let base = "";
+  let agentId = "";
+  let token = "";
+  let operatorId = "";
+  let operatorEmail = "";
+  let operatorSecret = "";
+  let cookies = "";
+  let csrf = "";
+  let client: Client;
+  const clients: Client[] = [];
+
+  beforeAll(async () => {
+    if (!pool || !config) throw new Error("TEST_DATABASE_URL is required");
+    process.env.TOTP_ENC_KEY = config.TOTP_ENC_KEY;
+    process.env.SESSION_SECRET = config.SESSION_SECRET;
+    hub = createHub(config);
+    await hub.start({ host: "127.0.0.1", port: 0, metricsPort: 0 });
+    base = addressOf(hub);
+    agentId = randomUUID();
+    await pool.query(
+      "INSERT INTO agents (id, name, kind, lane, host_label) VALUES ($1, $2, 'mcp_generic', 'C', 'm8-test')",
+      [agentId, `m8-agent-${agentId}`],
+    );
+    token = `ahm_${randomBytes(32).toString("base64url")}`;
+    await pool.query(
+      "INSERT INTO credentials (agent_id, kind, token_hash, expires_at) VALUES ($1, 'mcp', $2, now() + interval '1 day')",
+      [agentId, createHash("sha256").update(token).digest()],
+    );
+
+    operatorId = randomUUID();
+    operatorEmail = `m8-${operatorId}@example.com`;
+    operatorSecret = makeTotpSecret();
+    await pool.query(
+      `INSERT INTO operators (id, email, password_hash, totp_secret_enc, role)
+       VALUES ($1, $2, $3, $4, 'operator')`,
+      [operatorId, operatorEmail, await hashPassword("M8IntegrationPass1!"), await encryptTotpSecret(operatorSecret)],
+    );
+    const login = await fetch(`${base}/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: operatorEmail, password: "M8IntegrationPass1!", code: generateSync({ secret: operatorSecret }) }),
+    });
+    if (!login.ok) throw new Error(`operator login failed: ${login.status}`);
+    const loginBody = await login.json() as { csrfToken: string };
+    csrf = loginBody.csrfToken;
+    cookies = ((login.headers as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [])
+      .filter((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`) || cookie.startsWith(`${SESSION_COOKIE}.sig=`))
+      .map((cookie) => cookie.split(";")[0])
+      .join("; ");
+
+    client = new Client({ name: "m8-integration-client", version: "1.0.0" });
+    clients.push(client);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }));
+  });
+
+  afterAll(async () => {
+    for (const activeClient of clients) await activeClient.close().catch(() => undefined);
+    await hub?.stop();
+    if (pool) {
+      if (agentId) await pool.query("DELETE FROM agents WHERE id = $1", [agentId]);
+      if (operatorId) await pool.query("DELETE FROM operators WHERE id = $1", [operatorId]);
+      await pool.end();
+    }
+  });
+
+  it("serves the six tools and routes task, message, status and approval events", async () => {
+    const tools = await client.listTools();
+    expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
+      "complete_task", "get_next_task", "report_progress", "report_status", "request_approval", "send_message",
+    ]);
+
+    const task = await pool!.query<{ id: string }>(
+      "INSERT INTO tasks (agent_id, prompt, created_by) VALUES ($1, 'inspect the test fixture', $2) RETURNING id",
+      [agentId, operatorId],
+    );
+    const taskId = task.rows[0]!.id;
+    const message = await pool!.query<{ id: string }>(
+      `INSERT INTO messages (agent_id, direction, via, body, operator_id)
+       VALUES ($1, 'operator_to_agent', 'text', 'please report progress', $2) RETURNING id`,
+      [agentId, operatorId],
+    );
+
+    const next = JSON.parse(textOf(await client.callTool({ name: "get_next_task", arguments: {} }))) as {
+      taskId: string;
+      prompt: string;
+      operatorMessages: Array<{ id: string; text: string }>;
+    };
+    expect(next).toMatchObject({ taskId, prompt: "inspect the test fixture" });
+    expect(next.operatorMessages).toEqual([expect.objectContaining({ id: message.rows[0]!.id, text: "please report progress" })]);
+    const delivered = await pool!.query("SELECT delivered_at FROM messages WHERE id = $1", [message.rows[0]!.id]);
+    expect(delivered.rows[0]?.delivered_at).not.toBeNull();
+
+    expect(JSON.parse(textOf(await client.callTool({ name: "report_status", arguments: { state: "working", detail: "reading fixture" } })))).toEqual({ ok: true });
+    expect(JSON.parse(textOf(await client.callTool({ name: "report_progress", arguments: { taskId, text: "fixture read" } })))).toEqual({ ok: true });
+    expect(JSON.parse(textOf(await client.callTool({ name: "send_message", arguments: { text: "fixture is valid" } })))).toEqual({ ok: true });
+
+    const pendingApproval = client.callTool({
+      name: "request_approval",
+      arguments: { tool: "Bash", input: { command: "echo m8" }, reason: "integration test" },
+    });
+    const approval = await vi.waitFor(async () => {
+      const result = await pool!.query<{ id: string }>(
+        "SELECT id FROM approvals WHERE agent_id = $1 AND state = 'pending' ORDER BY requested_at DESC LIMIT 1",
+        [agentId],
+      );
+      if (!result.rows[0]) throw new Error("approval request is not recorded");
+      return result.rows[0];
+    }, { timeout: 5000, interval: 50 });
+    const decision = await fetch(`${base}/v1/approvals/${approval.id}/decision`, {
+      method: "POST",
+      headers: { Cookie: cookies, "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: JSON.stringify({ decision: "approved" }),
+    });
+    expect(decision.status).toBe(200);
+    expect(JSON.parse(textOf(await pendingApproval))).toEqual({ decision: "approved" });
+
+    expect(JSON.parse(textOf(await client.callTool({
+      name: "complete_task",
+      arguments: { taskId, outcome: "succeeded", summary: "done" },
+    })))).toEqual({ ok: true });
+    const events = await pool!.query<{ type: string; source: string }>(
+      "SELECT type, source FROM events WHERE agent_id = $1 ORDER BY seq",
+      [agentId],
+    );
+    expect(events.rows.map((event) => event.type)).toEqual(expect.arrayContaining([
+      "task.started", "agent.status", "message.final", "task.finished", "approval.requested", "approval.decided",
+    ]));
+    expect(events.rows.filter((event) => ["task.started", "agent.status", "message.final", "task.finished"].includes(event.type)).every((event) => event.source === "agent")).toBe(true);
+  }, 15_000);
+
+  it("marks an idle lane C agent offline after 120 seconds and closes revoked credentials", async () => {
+    await pool!.query("UPDATE agents SET last_seen_at = now() - interval '121 seconds' WHERE id = $1", [agentId]);
+    await hub.presence.sweep();
+    const offline = await pool!.query<{ state: string }>("SELECT state FROM agents WHERE id = $1", [agentId]);
+    expect(offline.rows[0]?.state).toBe("offline");
+
+    await pool!.query("UPDATE credentials SET revoked_at = now() WHERE agent_id = $1 AND kind = 'mcp'", [agentId]);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await expect(client.callTool({ name: "report_status", arguments: { state: "idle", detail: "after revoke" } })).rejects.toThrow();
+  }, 10_000);
+});

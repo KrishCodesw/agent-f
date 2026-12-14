@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@agent-hub/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/websocket": "11.0.2",
     "argon2": "^0.45.2",

@@ -14,7 +14,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M5 | Claude Code adapter and runner | done |
 | M6 | Approvals and policy | done |
 | M7 | OpenCode adapter | done |
-| M8 | MCP gateway | todo |
+| M8 | MCP gateway | in progress |
 | M9 | Voice | todo |
 | M10 | Hardening and release acceptance | todo |
 
@@ -27,6 +27,8 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 - Wired into `packages/connector/src/main.ts` selected by `config.kind === "opencode"`; `AgentAdapter` gained `setPolicies`.
 - `scripts/verify` passes: typecheck, lint, tests, build.
 
+M8 MCP gateway implementation is in progress. Added `@modelcontextprotocol/sdk`, mounted authenticated Streamable HTTP at `/mcp`, implemented six zod-validated tools, agent event mapping, task/message queues, approval waits, lane C presence, and rate limiting. `scripts/verify` passes after repairing local package links and `scripts/db` psql option order.
+
 ## Acceptance checks (M7)
 - task — live `opencode serve` + `startTask` — blocked (no OpenCode provider API key; fixtures are schema-accurate approximations)
 - events — live `event.subscribe()` mapping — blocked (live events need a model/API key; contract test covers mapping, 4 tests pass)
@@ -35,6 +37,12 @@ M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
 - stop() ends child within 5s — SIGTERM + 5s grace + SIGKILL — blocked (needs live agent; grace-period logic implemented)
 - server password never in logs — stdio: "ignore" on spawn — PASS (code-level guarantee)
 - scripts/verify PASS — `bash scripts/verify` — PASS (typecheck, lint, tests, build)
+
+## Acceptance checks (M8)
+- MCP SDK client calls all six tools; task, messages, event mapping, and operator approval flow pass.
+- Lane C 120-second timeout and revoked credential closure pass integration checks (timeout elapsed time simulated).
+- Claude Code live acceptance is blocked because the `claude` CLI is not installed.
+- `scripts/verify` passes: typecheck, lint, tests, build.
 
 ## Spec deviations
 - OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Exact updates: `OPENCODE_SERVER_PASSWORD` -> `OPENCODE_PASSWORD`; `/api/health` -> `/api/info`; bearer -> Basic auth; `cwd` -> omit (`location.directory` returns 500); `session.abort` -> `session.interrupt`; permission response -> `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4; live events need a model/API key.
