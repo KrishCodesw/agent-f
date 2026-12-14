@@ -903,7 +903,7 @@ export function registerRoutes(
         canSubscribe: true,
         canPublishData: true,
       } as VideoGrant);
-      const token = accessToken.toJwt();
+      const token = await accessToken.toJwt();
       // Spec 13 step 3: tell the gateway to join the room.
       if (config.VOICE_GATEWAY_URL) {
         try {
