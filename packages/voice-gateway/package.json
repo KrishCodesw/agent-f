@@ -7,6 +7,22 @@
     "typecheck": "corepack pnpm --dir ../.. run typecheck",
     "lint": "corepack pnpm --dir ../.. run lint",
     "test": "corepack pnpm --dir ../.. run test",
-    "build": "corepack pnpm --dir ../.. run build"
+    "build": "corepack pnpm --dir ../.. run build",
+    "start": "node dist/packages/voice-gateway/src/main.js",
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@agent-hub/shared": "workspace:*",
+    "livekit-server-sdk": "^2.20.2",
+    "@livekit/rtc-node": "^1.2.4",
+    "fastify": "^5.4.0",
+    "@fastify/websocket": "11.0.2",
+    "prom-client": "^15.1.3",
+    "ws": "8.18.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.20.3"
   }
 }
