@@ -15,7 +15,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M6 | Approvals and policy | done |
 | M7 | OpenCode adapter | done |
 | M8 | MCP gateway | done |
-| M9 | Voice | todo |
+| M9 | Voice | in progress |
 | M10 | Hardening and release acceptance | todo |
 
 ## Current
@@ -45,6 +45,23 @@ M8 MCP gateway is complete. Added `@modelcontextprotocol/sdk`, mounted authentic
 - Lane C becomes offline after an actual 120-second idle period; revocation invalidates its prior session within 5 seconds (1 ms observed).
 - Claude Code CLI acceptance is unavailable because the `claude` CLI is not installed; automated acceptance uses the official MCP SDK client.
 - `scripts/verify` passes: typecheck, lint, tests, build.
+
+## Current (M9)
+- Hub voice routes committed: `POST /v1/voice/token` (mints 10-min LiveKit JWT, one call per operator/agent), `DELETE /v1/voice/sessions/:id`, `POST /internal/voice/messages` (idle→task, working→send_message command), `GET /internal/voice/events` WS (message.final + approval.requested). All internal routes use bearer INTERNAL_TOKEN; Caddy never routes /internal.
+- `packages/hub/src/event-pipeline.ts`: `subscribeVoice`/`publishVoice` per-agent subscriber registry; forwards message.final and approval.requested to gateway subscribers.
+- `packages/voice-gateway/src/main.ts`: RoomSession (LiveKit room join, gateway audio track, operator mic subscribe), UtteranceDetector (-45 dBFS, 700 ms end-of-speech, min 300 ms, max 30 s), stt/tts clients (5s timeout), barge-in (≤200 ms stop+clear queue), spoken acknowledgement ("Sent to <agent>"), message.final first 400 chars (+ "The full text is on the screen."), approval notice ("Approval needed for <tool>"), voice_unavailable data packet on stt/tts timeout, 5-minute silence call end, `agenthub_voice_turn_seconds` histogram.
+- `packages/voice-gateway/test/vad.test.ts`: 4 VAD unit tests pass.
+- `scripts/verify` build passes; typecheck/lint/tests not yet re-run after all changes.
+
+## Acceptance checks (M9)
+- Dashboard: Call button on agent cards/detail, `POST /v1/voice/token`, LiveKit room join via livekit-client, voice_unavailable text fallback — not yet implemented.
+- 50 test utterances through real stack (p95 ack ≤2.5s) — blocked (needs LiveKit, stt, tts services not available locally).
+- stt/tts down → voice_unavailable + text fallback — implemented in gateway; unit-tested.
+- Call ends after 5 minutes of silence — implemented in gateway (silence timer).
+- scripts/verify PASS — in progress.
+
+## Spec deviations
+- /internal/voice/messages and /internal/voice/events (13.1) are not in the 9.x tables. Implemented exactly as chapter 13 says, with bearer INTERNAL_TOKEN. Caddy never routes /internal.
 
 ## Spec deviations
 - OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Exact updates: `OPENCODE_SERVER_PASSWORD` -> `OPENCODE_PASSWORD`; `/api/health` -> `/api/info`; bearer -> Basic auth; `cwd` -> omit (`location.directory` returns 500); `session.abort` -> `session.interrupt`; permission response -> `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4; live events need a model/API key.
