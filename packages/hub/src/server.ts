@@ -26,7 +26,7 @@ interface ListenOptions {
   metricsPort?: number;
 }
 
-export function createHub(config: HubConfig) {
+export function createHub(config: HubConfig, options: { logStream?: NodeJS.WritableStream } = {}) {
   const pool = new Pool({
     connectionString: config.DATABASE_URL,
     connectionTimeoutMillis: 1000,
@@ -38,6 +38,7 @@ export function createHub(config: HubConfig) {
         paths: ["authorization", "cookie", "token", "password", "apiKey", "ANTHROPIC_API_KEY"],
         censor: "[REDACTED]",
       },
+      ...(options.logStream ? { stream: options.logStream } : {}),
     },
   });
   const metricsServer = Fastify({ logger: false });
