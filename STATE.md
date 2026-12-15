@@ -16,7 +16,7 @@ The agent updates this file at the end of every task. Keep it under 60 lines.
 | M7 | OpenCode adapter | done |
 | M8 | MCP gateway | done |
 | M9 | Voice | done |
-| M10 | Hardening and release acceptance | todo |
+| M10 | Hardening and release acceptance | done |
 
 ## Current
 M7 OpenCode adapter is complete. Automated portions pass `scripts/verify`.
@@ -54,6 +54,18 @@ M8 MCP gateway is complete. Added `@modelcontextprotocol/sdk`, mounted authentic
 - `packages/hub/test/voice.integration.test.ts`: 6 integration tests pass (token mint, duplicate/disabled/offline/unauthenticated rejection, internal message validation).
 - Dashboard call bar: Call/Mic button on agent cards, VoiceCallBar with LiveKit room join via livekit-client, voice_unavailable fallback, agent reply transcript.
 - `scripts/verify` PASS (typecheck, lint, tests, build).
+
+## Current (M10)
+- `POST /internal/alerts` (bearer INTERNAL_TOKEN) writes `alert.firing`/`alert.resolved` audit rows; dashboard `t = "alert"` frame + banner (packages/hub/src/alerts.ts, routes.ts, dashboard.ts, web/App.tsx; 3 integration tests pass).
+- Scheduled jobs (11.7): `startAuditRetention` daily 03:30 UTC (audit rows > 365 days), `startCredentialExpiry` hourly (closes sockets with revoked/expired credentials) in packages/hub/src/jobs.ts; wired into server.ts start/stop.
+- Limits (11.6): REST requests 60/min per operator → 429 (routes.ts; 1 integration test passes).
+- Log redaction (NFR-07): integration test captures logs and asserts no password/session cookie/Authorization token/secret appears (2 tests pass).
+- Spec 14.5 compose.yaml full stack; deploy/livekit.yaml, prometheus.yml, alerts.yml, alertmanager.yml, grafana-datasource.yml per 14.7; Caddyfile unchanged (/internal and /metrics blocked, CSP header).
+- CI: Trivy image scan job added to .github/workflows/ci.yml.
+- load/load.ts (20 sessions at 8 events/s for 30 min) and chaos/chaos.sh (hub + postgres stop, 60s iptables network cut) per 17.1.
+- docs/acceptance-report.md committed: one row per 17.2 requirement with pass/fail/blocked.
+- scripts/verify PASS (typecheck, lint, tests, build).
+
 
 ## Acceptance checks (M9)
 - Dashboard: Call button on agent cards/detail, LiveKit room join via livekit-client, voice_unavailable text fallback — implemented.
