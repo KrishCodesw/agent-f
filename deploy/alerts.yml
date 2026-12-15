@@ -1,0 +1,49 @@
+groups:
+  - name: agenthub
+    rules:
+      - alert: HubMetricsDown
+        expr: up{job='hub'} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The hub metrics endpoint does not answer.
+      - alert: DatabaseWriteErrors
+        expr: increase(agenthub_db_write_errors_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The hub cannot write events to the database.
+      - alert: EventFanoutSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(agenthub_event_fanout_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The 95th percentile of event delivery is above 500 ms.
+      - alert: ApprovalsWaiting
+        expr: agenthub_approvals_pending > 10
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10 approvals wait for a decision.
+      - alert: AgentsDisconnecting
+        expr: increase(agenthub_agent_disconnects_total[15m]) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: Agents disconnect more than 5 times in 15 minutes.
+      - alert: EventsDropped
+        expr: increase(agenthub_dropped_events_total{reason!='duplicate'}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: The hub dropped events that were not duplicates.
+      - alert: VoiceSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(agenthub_voice_turn_seconds_bucket[15m]))) > 2.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The 95th percentile of the voice acknowledgement is above 2.5 seconds.

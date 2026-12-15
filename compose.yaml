@@ -1,11 +1,19 @@
-# Not used while Docker is deferred. See docs/LOCAL.md.
 name: agenthub
 
 networks:
   data: {}
+  app: {}
 
 volumes:
   pgdata: {}
+  backups: {}
+  caddy_data: {}
+  caddy_config: {}
+  workspaces: {}
+  runner_state: {}
+  stt_models: {}
+  prom_data: {}
+  grafana_data: {}
 
 services:
   postgres:
@@ -19,7 +27,7 @@ services:
       - pgdata:/var/lib/postgresql/data
     networks: [data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
       interval: 10s
       timeout: 5s
       retries: 6
@@ -28,6 +36,8 @@ services:
     build:
       context: .
       dockerfile: docker/node.Dockerfile
+      args:
+        PACKAGE: hub
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -40,13 +50,146 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      VOICE_GATEWAY_URL: http://voice-gateway:8090
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [data, app]
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+
+  runner:
+    build:
+      context: .
+      dockerfile: docker/node.Dockerfile
+      args:
+        PACKAGE: connector
+        EXTRA_NPM: opencode-ai
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      HOME: /state
+      AGENTS_DIR: /etc/agent-hub/agents.d
+    volumes:
+      - ./agents.d:/etc/agent-hub/agents.d:ro
+      - workspaces:/srv/workspaces
+      - runner_state:/state
+    depends_on: [hub]
+    networks: [app]
+
+  caddy:
+    build:
+      context: .
+      dockerfile: docker/caddy.Dockerfile
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      HUB_HOST: ${HUB_HOST}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [hub, livekit]
+    networks: [app]
+
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    environment:
+      LIVEKIT_KEYS: '${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}'
+    volumes:
+      - ./deploy/livekit.yaml:/etc/livekit.yaml:ro
+    ports: ['7881:7881', '50000-50200:50000-50200/udp']
+    networks: [app]
+
+  voice-gateway:
+    build:
+      context: .
+      dockerfile: docker/node.Dockerfile
+      args:
+        PACKAGE: voice-gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 8090
+      METRICS_PORT: 9101
+      HUB_URL: http://hub:8080
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      STT_URL: http://stt:8001
+      TTS_URL: http://tts:8002
+    depends_on: [hub, livekit, stt, tts]
+    networks: [app]
+
+  stt:
+    build: ./services/stt
+    restart: unless-stopped
+    volumes:
+      - stt_models:/models
+    networks: [app]
+
+  tts:
+    build: ./services/tts
+    restart: unless-stopped
+    networks: [app]
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        while true; do
+          pg_dump -h postgres -U ${POSTGRES_USER} -Fc ${POSTGRES_DB} > /backups/agenthub-$$(date -u +%Y%m%dT%H%M%SZ).dump
+          find /backups -name 'agenthub-*.dump' -mtime +14 -delete
+          sleep 86400
+        done
+    volumes:
+      - backups:/backups
     depends_on:
       postgres:
         condition: service_healthy
     networks: [data]
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 10s
-      timeout: 2s
-      retries: 6
 
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prom_data:/prometheus
+    networks: [app]
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    restart: unless-stopped
+    volumes:
+      - ./deploy/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./deploy/alertmanager.token:/etc/alertmanager/token:ro
+    networks: [app]
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://${HUB_HOST}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: 'true'
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+    networks: [app]
