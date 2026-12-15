@@ -8,10 +8,11 @@ import { runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { parseConfig, type HubConfig } from "./config.js";
-import { registerRoutes, registerVoiceInternalRoutes } from "./routes.js";
+import { registerRoutes, registerVoiceInternalRoutes, registerAlertsInternalRoutes } from "./routes.js";
 import { SessionStore, LockoutStore } from "./auth.js";
 import { createEventMetrics, EventPipeline } from "./event-pipeline.js";
 import { DashboardBroadcaster } from "./dashboard.js";
+import { AlertsManager } from "./alerts.js";
 import { PresenceTracker } from "./presence.js";
 import { startApprovalExpiry, startEventRetention } from "./jobs.js";
 import { recordApprovalDecisionResult } from "./approval-commands.js";
@@ -44,6 +45,7 @@ export function createHub(config: HubConfig) {
   collectDefaultMetrics({ register: registry });
   const eventMetrics = createEventMetrics(registry);
   const dashboard = new DashboardBroadcaster(pool, eventMetrics);
+  const alerts = new AlertsManager();
   const eventPipeline = new EventPipeline(pool, eventMetrics, (event) => dashboard.publish(event));
   const connectorSockets = new Map<string, WebSocket>();
   const commandTracker = new CommandTracker({
@@ -82,6 +84,8 @@ export function createHub(config: HubConfig) {
     { prefix: "/v1" },
   );
   registerVoiceInternalRoutes(server, pool, eventPipeline, commandTracker, config.INTERNAL_TOKEN);
+  registerAlertsInternalRoutes(server, pool, alerts, config.INTERNAL_TOKEN);
+  dashboard.subscribeAlerts(alerts);
 
   server.get("/healthz", async () => ({ status: "ok" }));
   server.get("/readyz", async (_request, reply) => {

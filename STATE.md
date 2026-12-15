@@ -64,6 +64,7 @@ M8 MCP gateway is complete. Added `@modelcontextprotocol/sdk`, mounted authentic
 
 ## Spec deviations
 - /internal/voice/messages and /internal/voice/events (13.1) are not in the 9.x tables. Implemented exactly as chapter 13 says, with bearer INTERNAL_TOKEN. Caddy never routes /internal.
+- /internal/alerts (15.4) and the dashboard alert banner are not in the 9.x tables. Implemented exactly as chapter 15 says (bearer INTERNAL_TOKEN, WebSocket frame with t = "alert"). Recorded here per M10 task gap instruction.
 
 ## Spec deviations
 - OpenCode spec 10.3 targets an older SDK; installed CLI is 2.4.4 and client packages are 2.5.1. Exact updates: `OPENCODE_SERVER_PASSWORD` -> `OPENCODE_PASSWORD`; `/api/health` -> `/api/info`; bearer -> Basic auth; `cwd` -> omit (`location.directory` returns 500); `session.abort` -> `session.interrupt`; permission response -> `permission.reply({sessionID,requestID,decision})`; pin CLI 2.4.4; live events need a model/API key.

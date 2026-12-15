@@ -6,6 +6,7 @@ import {
   HubEventSchema,
 } from "../../shared/src/schemas.js";
 import type { EventMetrics, StoredEvent } from "./event-pipeline.js";
+import { AlertsManager, type Alert } from "./alerts.js";
 
 interface ReplayRow extends QueryResultRow {
   seq: string | number;
@@ -45,6 +46,7 @@ const MAX_SOCKET_QUEUE = 5_000;
 
 export class DashboardBroadcaster {
   private readonly clients = new Set<DashboardConnection>();
+  private alertsManager: AlertsManager | undefined;
 
   constructor(
     private readonly pool: Pool,
@@ -78,6 +80,18 @@ export class DashboardBroadcaster {
         continue;
       }
       this.queueEvent(client, event);
+    }
+  }
+
+  subscribeAlerts(alertsManager: AlertsManager): void {
+    this.alertsManager = alertsManager;
+    alertsManager.subscribe((current) => this.broadcastAlerts(current));
+  }
+
+  private broadcastAlerts(alerts: Alert[]): void {
+    const frame: QueuedFrame = { value: { t: "alert", alerts } };
+    for (const client of this.clients) {
+      if (client.ready) this.enqueue(client, frame);
     }
   }
 
@@ -134,6 +148,7 @@ export class DashboardBroadcaster {
 
     for (const event of events) this.queueEvent(client, { ...event, committedAt: 0 });
     client.ready = true;
+    if (this.alertsManager) this.enqueue(client, { value: { t: "alert", alerts: this.alertsManager.firing() } });
     const pending = client.pending.splice(0).filter((event) => event.seq > replayedThrough);
     pending.sort((left, right) => left.seq - right.seq);
     for (const event of pending) this.queueEvent(client, event);

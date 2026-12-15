@@ -23,6 +23,7 @@ import WebSocket from "ws";
 import type { Command, CommandResult } from "../../shared/src/schemas.js";
 import type { HubConfig } from "./config.js";
 import { sendApprovalDecision } from "./approval-commands.js";
+import { AlertsManager, type Alert } from "./alerts.js";
 import { AccessToken, VideoGrant } from "livekit-server-sdk";
 
 declare module "fastify" {
@@ -990,8 +991,8 @@ export async function verifyCredential(
 
 // ------------------------------------------------------- internal voice
 // Spec 13.1: internal interfaces (bearer INTERNAL_TOKEN), never routed by Caddy.
-function requireInternalToken(internalToken: string): (request: FastifyRequest, reply: FastifyReply) => void {
-  return (request: FastifyRequest, reply: FastifyReply): void => {
+function requireInternalToken(internalToken: string): (request: FastifyRequest, reply: FastifyReply) => Promise<void> {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const authorization = headerString(request.headers.authorization);
     if (authorization !== `Bearer ${internalToken}`) {
       reply.code(401).send(problem("unauthenticated", "Invalid internal token", 401));
@@ -1121,6 +1122,55 @@ export function registerVoiceInternalRoutes(
       });
       socket.on("close", unsubscribe);
       socket.on("error", unsubscribe);
+    },
+  );
+}
+
+// ------------------------------------------------------- internal alerts
+// Spec 15.4: Alertmanager posts alerts to /internal/alerts (bearer INTERNAL_TOKEN).
+// The hub writes an audit row (alert.firing / alert.resolved) and fans the alert
+// out to dashboard subscribers as a WebSocket frame with t = "alert".
+export function registerAlertsInternalRoutes(
+  server: FastifyInstance,
+  pool: Pool,
+  alerts: AlertsManager,
+  internalToken: string,
+): void {
+  server.post<{ Body: { alertname?: unknown; severity?: unknown; status?: unknown; summary?: unknown; startedAt?: unknown; alertId?: unknown; resolvedAt?: unknown } }>(
+    "/internal/alerts",
+    { preHandler: [requireInternalToken(internalToken)] },
+    async (request, reply) => {
+      request.log.info({ step: "alerts-handler" }, "alerts handler entered");
+      const schema = z.object({
+        alertname: z.string().min(1),
+        severity: z.string().min(1),
+        status: z.enum(["firing", "resolved"]),
+        summary: z.string().min(1),
+        startedAt: z.string().datetime(),
+        alertId: z.string().optional(),
+        resolvedAt: z.string().datetime().nullable().optional(),
+      });
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) {
+        reply.code(400).send(problem("invalid_request", "alertname, severity, status, summary and startedAt are required", 400));
+        return;
+      }
+      const { alertname, severity, status, summary, startedAt, alertId, resolvedAt } = parsed.data;
+      const id = alertId ?? randomUUID();
+      const action = status === "firing" ? "alert.firing" : "alert.resolved";
+      await auditLog(pool, "system", action, undefined, {
+        alertname,
+        severity,
+        summary,
+        startedAt,
+        resolvedAt,
+      });
+      if (status === "firing") {
+        alerts.setAlert({ alertId: id, alertname, severity, status, summary, startedAt, resolvedAt: null });
+      } else {
+        alerts.resolveAlert(id);
+      }
+      reply.send({ ok: true });
     },
   );
 }

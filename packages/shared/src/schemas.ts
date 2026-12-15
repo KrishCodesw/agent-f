@@ -245,11 +245,27 @@ export const DashboardResyncSchema = z.object({
 export const DashboardPingSchema = z.object({ t: z.literal("ping") });
 export const DashboardPongSchema = z.object({ t: z.literal("pong") });
 
+export const DashboardAlertSchema = z.object({
+  t: z.literal("alert"),
+  alerts: z.array(
+    z.object({
+      alertId: z.string(),
+      alertname: z.string(),
+      severity: z.string(),
+      status: z.enum(["firing", "resolved"]),
+      summary: z.string(),
+      startedAt: z.string().datetime(),
+      resolvedAt: z.string().datetime().nullable(),
+    }),
+  ),
+});
+
 export const DashboardFrameSchema = z.discriminatedUnion("t", [
   DashboardHelloSchema,
   DashboardWelcomeSchema,
   DashboardEventSchema,
   DashboardResyncSchema,
+  DashboardAlertSchema,
   DashboardPingSchema,
   DashboardPongSchema,
 ]);
