@@ -1,11 +1,10 @@
 import type { Pool } from "pg";
-import type WebSocket from "ws";
+import WebSocket from "ws";
 import { sendApprovalDecision } from "./approval-commands.js";
 import { auditLog } from "./audit.js";
 import type { EventPipeline } from "./event-pipeline.js";
 
-export function startEventRetention(pool: Pool): () => void {
-  let timer: NodeJS.Timeout | undefined;
+export function startEventRetention(pool: Pool): () => void {  let timer: NodeJS.Timeout | undefined;
   let stopped = false;
 
   const schedule = (): void => {
@@ -62,6 +61,72 @@ export async function startApprovalExpiry(
     if (!stopped) timer = setTimeout(() => void run(), 5_000);
   };
   timer = setTimeout(() => void run(), 5_000);
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
+// Spec 11.7: audit retention every day at 03:30 UTC deletes audit rows older than 365 days.
+export function startAuditRetention(pool: Pool): () => void {
+  let timer: NodeJS.Timeout | undefined;
+  let stopped = false;
+
+  const schedule = (): void => {
+    if (stopped) return;
+    const now = new Date();
+    const nextRun = new Date(now);
+    nextRun.setUTCHours(3, 30, 0, 0);
+    if (nextRun <= now) nextRun.setUTCDate(nextRun.getUTCDate() + 1);
+    timer = setTimeout(() => {
+      void pool
+        .query("DELETE FROM audit_log WHERE ts < now() - interval '365 days'")
+        .then(schedule, () => {
+          if (!stopped) timer = setTimeout(schedule, 60_000);
+        });
+    }, nextRun.getTime() - now.getTime());
+  };
+
+  schedule();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
+
+// Spec 11.7: credential expiry every hour closes sockets that use a revoked or
+// expired credential. `credentialsByAgent` maps agent id to the token hash in use.
+export function startCredentialExpiry(
+  pool: Pool,
+  sockets: Map<string, WebSocket>,
+  credentialsByAgent: Map<string, string>,
+): () => void {
+  let timer: NodeJS.Timeout | undefined;
+  let stopped = false;
+
+  const run = async (): Promise<void> => {
+    if (stopped) return;
+    try {
+      for (const [agentId, socket] of sockets) {
+        if (socket.readyState !== WebSocket.OPEN) continue;
+        const tokenHash = credentialsByAgent.get(agentId);
+        if (!tokenHash) continue;
+        const result = await pool.query<{ revoked_at: Date | null; expires_at: Date }>(
+          "SELECT revoked_at, expires_at FROM credentials WHERE token_hash = $1",
+          [tokenHash],
+        );
+        const row = result.rows[0];
+        if (!row || row.revoked_at !== null || new Date(row.expires_at) <= new Date()) {
+          socket.close(1008, "credential revoked or expired");
+        }
+      }
+    } catch {
+      // Best effort; retry on the next hourly run.
+    }
+    if (!stopped) timer = setTimeout(() => void run(), 60 * 60 * 1000);
+  };
+
+  timer = setTimeout(() => void run(), 60 * 60 * 1000);
   return () => {
     stopped = true;
     if (timer) clearTimeout(timer);

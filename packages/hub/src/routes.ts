@@ -38,6 +38,7 @@ type Role = "admin" | "operator" | "viewer";
 export interface CommandSocketRegistry {
   connectorSockets: Map<string, WebSocket>;
   onCommandResult: (agentId: string, result: CommandResult) => void;
+  credentialsByAgent: Map<string, string>;
 }
 
 function problem(type: string, title: string, status: number, detail?: string) {
@@ -961,6 +962,7 @@ export function registerRoutes(
     presence,
     requireRole(["admin", "operator", "viewer"]),
     sockets.connectorSockets,
+    sockets.credentialsByAgent,
     sockets.onCommandResult,
   );
 }

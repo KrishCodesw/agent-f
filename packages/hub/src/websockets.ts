@@ -34,6 +34,7 @@ export function registerWebSocketRoutes(
   presence: PresenceTracker,
   requireDashboardRole: RoleGuard,
   connectorSockets: Map<string, WebSocket>,
+  credentialsByAgent: Map<string, string>,
   onCommandResult: CommandResultHandler,
 ): void {
   server.get(
@@ -54,7 +55,7 @@ export function registerWebSocketRoutes(
       },
     },
     (socket, request) =>
-      handleConnector(socket, request, pool, pipeline, presence, connectorSockets, onCommandResult),
+      handleConnector(socket, request, pool, pipeline, presence, connectorSockets, credentialsByAgent, onCommandResult),
   );
 
   server.get(
@@ -71,6 +72,7 @@ function handleConnector(
   pipeline: EventPipeline,
   presence: PresenceTracker,
   connectorSockets: Map<string, WebSocket>,
+  credentialsByAgent: Map<string, string>,
   onCommandResult: CommandResultHandler,
 ): void {
   const agentId = request.agentId;
@@ -101,6 +103,7 @@ function handleConnector(
     if (heartbeat) clearInterval(heartbeat);
     pipeline.metrics.wsConnections.dec({ kind: "connector" });
     if (connectorSockets.get(agentId) === socket) connectorSockets.delete(agentId);
+    credentialsByAgent.delete(agentId);
     if (lease) void presence.disconnect(lease).catch(() => undefined);
   };
 
@@ -162,6 +165,7 @@ function handleConnector(
         clearTimeout(helloTimeout);
         const tokenHash = createHash("sha256").update(token).digest("hex");
         await pool.query("UPDATE credentials SET last_used_at = now() WHERE token_hash = $1", [tokenHash]);
+        credentialsByAgent.set(agentId, tokenHash);
         const expectedAgentSeq = await pipeline.expectedSequence(agentId);
         if (socket.readyState !== socket.OPEN) return;
         const policyClient = await pool.connect();

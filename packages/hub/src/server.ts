@@ -14,7 +14,7 @@ import { createEventMetrics, EventPipeline } from "./event-pipeline.js";
 import { DashboardBroadcaster } from "./dashboard.js";
 import { AlertsManager } from "./alerts.js";
 import { PresenceTracker } from "./presence.js";
-import { startApprovalExpiry, startEventRetention } from "./jobs.js";
+import { startApprovalExpiry, startAuditRetention, startCredentialExpiry, startEventRetention } from "./jobs.js";
 import { recordApprovalDecisionResult } from "./approval-commands.js";
 import { CommandTracker } from "./commands.js";
 import { CommandSchema, type Command, type CommandResult } from "../../shared/src/schemas.js";
@@ -48,6 +48,7 @@ export function createHub(config: HubConfig) {
   const alerts = new AlertsManager();
   const eventPipeline = new EventPipeline(pool, eventMetrics, (event) => dashboard.publish(event));
   const connectorSockets = new Map<string, WebSocket>();
+  const credentialsByAgent = new Map<string, string>();
   const commandTracker = new CommandTracker({
     sendCommand: async (agentId: string, command: Command): Promise<void> => {
       const socket = connectorSockets.get(agentId);
@@ -73,6 +74,7 @@ export function createHub(config: HubConfig) {
     (instance) => {
       registerRoutes(instance, pool, sessionStore, lockoutStore, eventPipeline, dashboard, presence, commandTracker, {
         connectorSockets,
+        credentialsByAgent,
         onCommandResult: (agentId: string, result: CommandResult) => {
           commandTracker.handleResult(agentId, result.commandId, result);
           void recordApprovalDecisionResult(pool, agentId, result.commandId, result.status).catch((error: unknown) => {
@@ -120,6 +122,8 @@ export function createHub(config: HubConfig) {
       presence.start();
       stopRetention = startEventRetention(pool);
       stopApprovals = await startApprovalExpiry(pool, connectorSockets, eventPipeline);
+      stopAuditRetention = startAuditRetention(pool);
+      stopCredentialExpiry = startCredentialExpiry(pool, connectorSockets, credentialsByAgent);
     } finally {
       try {
         await migrationLock.query("SELECT pg_advisory_unlock($1)", [migrationLockId]);
@@ -144,12 +148,16 @@ export function createHub(config: HubConfig) {
     await mcpGateway.stop();
     stopRetention?.();
     stopApprovals?.();
+    stopAuditRetention?.();
+    stopCredentialExpiry?.();
     dashboard.closeAll();
     await Promise.allSettled([server.close(), metricsServer.close(), pool.end()]);
   }
 
   let stopRetention: (() => void) | undefined;
   let stopApprovals: (() => void) | undefined;
+  let stopAuditRetention: (() => void) | undefined;
+  let stopCredentialExpiry: (() => void) | undefined;
   return { server, metricsServer, pool, eventPipeline, presence, start, stop };
 }
 
