@@ -35,6 +35,28 @@ declare module "fastify" {
 
 type Role = "admin" | "operator" | "viewer";
 
+// Spec 11.6: 60 REST requests per minute for each operator, then 429.
+const REST_REQUESTS_PER_MINUTE = 60;
+const REST_WINDOW_MS = 60_000;
+
+interface RateRecord {
+  count: number;
+  windowStart: number;
+}
+
+const restRateByOperator = new Map<string, RateRecord>();
+
+function checkRestRate(operatorId: string): boolean {
+  const now = Date.now();
+  let rec = restRateByOperator.get(operatorId);
+  if (!rec || now - rec.windowStart >= REST_WINDOW_MS) {
+    rec = { count: 0, windowStart: now };
+  }
+  rec.count += 1;
+  restRateByOperator.set(operatorId, rec);
+  return rec.count <= REST_REQUESTS_PER_MINUTE;
+}
+
 export interface CommandSocketRegistry {
   connectorSockets: Map<string, WebSocket>;
   onCommandResult: (agentId: string, result: CommandResult) => void;
@@ -117,6 +139,49 @@ export function registerRoutes(
   config: HubConfig,
 ): void {
   // ------------------------------------------------------------------ auth
+  // ------------------------------------------------------- session middleware
+  server.addHook("preHandler", async (request, reply) => {
+    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
+    if (!cookieValue) return;
+    const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
+    if (!signed || !signed.valid || typeof signed.value !== "string") return;
+    const record = sessionStore.get(signed.value);
+    if (!record || sessionStore.isExpired(record)) {
+      sessionStore.delete(signed.value);
+      return;
+    }
+    const result = await pool.query(
+      "SELECT id, email, role FROM operators WHERE id = $1 AND disabled_at IS NULL",
+      [record.operatorId],
+    );
+    const operator = result.rows[0];
+    if (!operator) {
+      sessionStore.delete(signed.value);
+      return;
+    }
+    sessionStore.touch(signed.value);
+    // Renew the idle cookie on each valid request so active operators stay
+    // signed in (absolute 12 h limit still enforced server-side).
+    reply.setCookie(SESSION_COOKIE, signed.value, {
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+      signed: true,
+      maxAge: Math.floor(SESSION_IDLE_MS / 1000),
+    });
+    request.operator = {
+      id: operator.id,
+      email: operator.email,
+      role: operator.role,
+      csrfToken: record.csrfToken,
+    };
+    if (!checkRestRate(operator.id)) {
+      reply.code(429).send(problem("rate_limited", "Too many requests. Try again later.", 429));
+      return;
+    }
+  });
+
   server.post<{ Body: { email?: unknown; password?: unknown; code?: unknown } }>(
     "/auth/login",
     async (request, reply) => {
@@ -231,45 +296,6 @@ export function registerRoutes(
       return;
     }
     reply.send({ operator: { id: op.id, email: op.email, role: op.role }, csrfToken: op.csrfToken });
-  });
-
-  // ------------------------------------------------------- session middleware
-  server.addHook("preHandler", async (request, reply) => {
-    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
-    if (!cookieValue) return;
-    const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
-    if (!signed || !signed.valid || typeof signed.value !== "string") return;
-    const record = sessionStore.get(signed.value);
-    if (!record || sessionStore.isExpired(record)) {
-      sessionStore.delete(signed.value);
-      return;
-    }
-    const result = await pool.query(
-      "SELECT id, email, role FROM operators WHERE id = $1 AND disabled_at IS NULL",
-      [record.operatorId],
-    );
-    const operator = result.rows[0];
-    if (!operator) {
-      sessionStore.delete(signed.value);
-      return;
-    }
-    sessionStore.touch(signed.value);
-    // Renew the idle cookie on each valid request so active operators stay
-    // signed in (absolute 12 h limit still enforced server-side).
-    reply.setCookie(SESSION_COOKIE, signed.value, {
-      path: "/",
-      httpOnly: true,
-      secure: true,
-      sameSite: "strict",
-      signed: true,
-      maxAge: Math.floor(SESSION_IDLE_MS / 1000),
-    });
-    request.operator = {
-      id: operator.id,
-      email: operator.email,
-      role: operator.role,
-      csrfToken: record.csrfToken,
-    };
   });
 
   // -------------------------------------------------------- agents (viewer+)
