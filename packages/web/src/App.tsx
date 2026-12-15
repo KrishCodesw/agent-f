@@ -28,7 +28,6 @@ import {
   type DashboardFrame,
   type HubEvent,
 } from "../../shared/src/schemas.js";
-
 type Role = "admin" | "operator" | "viewer";
 type AgentState = "offline" | "idle" | "working" | "waiting_approval" | "error";
 type ConnectionState = "connecting" | "live" | "reconnecting" | "resyncing";
@@ -107,6 +106,16 @@ interface Problem {
   detail?: string;
 }
 
+interface Alert {
+  alertId: string;
+  alertname: string;
+  severity: string;
+  status: "firing" | "resolved";
+  summary: string;
+  startedAt: string;
+  resolvedAt: string | null;
+}
+
 class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -178,6 +187,7 @@ function App() {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [page, setPage] = useState<"fleet" | "admin">("fleet");
   const [appError, setAppError] = useState("");
+  const [alerts, setAlerts] = useState<Alert[]>([]);
   const lastSeq = useRef(0);
   // Voice call state (spec 13).
   const [callActive, setCallActive] = useState(false);
@@ -313,6 +323,8 @@ function App() {
               setVoiceTranscript(aloud);
             }
           }
+        } else if (frame.t === "alert") {
+          setAlerts(frame.alerts.filter((alert) => alert.status === "firing"));
         } else if (frame.t === "resync") {
           void resync();
         } else if (frame.t === "ping") {
@@ -442,6 +454,12 @@ function App() {
         </header>
 
         {appError && <div className="app-alert" role="alert"><CircleAlert size={16} />{appError}<button onClick={() => setAppError("")} aria-label="Dismiss alert"><X size={15} /></button></div>}
+        {alerts.length > 0 && alerts.map((alert) => (
+          <div key={alert.alertId} className="app-alert" role="alert">
+            <CircleAlert size={16} />
+            <strong>{alert.alertname}</strong> {alert.summary} ({alert.severity})
+          </div>
+        ))}
         {callActive && callAgent && (
           <VoiceCallBar
             agent={callAgent}

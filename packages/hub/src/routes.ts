@@ -23,7 +23,7 @@ import WebSocket from "ws";
 import type { Command, CommandResult } from "../../shared/src/schemas.js";
 import type { HubConfig } from "./config.js";
 import { sendApprovalDecision } from "./approval-commands.js";
-import { AlertsManager, type Alert } from "./alerts.js";
+import { AlertsManager } from "./alerts.js";
 import { AccessToken, VideoGrant } from "livekit-server-sdk";
 
 declare module "fastify" {
