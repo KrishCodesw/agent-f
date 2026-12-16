@@ -92,7 +92,7 @@ M8 MCP gateway is complete. Added `@modelcontextprotocol/sdk`, mounted authentic
 ## Decisions
 - M4 adds lucide-react for accessible dashboard control icons.
 - M6 closes with live Claude acceptance deferred until Claude API key integration.
-- Docker is deferred; use local PostgreSQL (`DATABASE_URL`, `TEST_DATABASE_URL`, see `docs/LOCAL.md`). Compose and Docker files stay unchanged until M10.
+- Docker is deferred; use local PostgreSQL (`DATABASE_URL`, `TEST_DATABASE_URL`, see `docs/LOCAL.md`). Compose and Docker files were changed during M10 (full stack per spec 14.5, deploy files per 14.7) but Docker runtime is unavailable here, so live-stack acceptance is deferred.
 
 ## Blocked
 - Docker runtime, live Claude acceptance for M5/M6, full Playwright acceptance, 30s network-cut recovery, 20-producer load acceptance remain unverified.
