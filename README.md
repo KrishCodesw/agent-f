@@ -400,4 +400,6 @@ The System Design Document is the source of truth and lives in `docs/spec/`. Rea
 
 ## License
 
-Private. One installation serves one organization. The system does not train models, bill customers, or share data between installations.
+This project is licensed under the MIT + NO CLAUDE License (MITNC-1.0). See [LICENSE](LICENSE) for the full license terms.
+
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
