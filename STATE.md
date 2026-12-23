@@ -19,16 +19,17 @@ Keep this file under 60 lines. Replace old progress notes instead of appending.
 | M10 | Hardening and release acceptance | in progress |
 
 ## Current
-M10 code is implemented; release acceptance is incomplete. Latest typecheck, lint, and build pass. The test step now fails because local PostgreSQL rejects the configured `agenthub` credentials.
+M10 code is implemented; release acceptance is incomplete. Typecheck, lint, build, full dependency audit, and 8 focused adapter/voice tests pass. Full verification still fails on PostgreSQL authentication.
 - Implemented alerts, dashboard banner, audit retention, credential expiry, REST rate limiting, and log-redaction tests.
 - Added compose services, deployment configs, Trivy CI scan, load and chaos scripts, and `docs/acceptance-report.md`.
+- Updated `ws` to 8.23.4 in connector, hub, and voice gateway; upgraded `node-pg-migrate` to 9.0.1 and Vitest to 4.1.12. `pnpm audit` reports no known vulnerabilities.
 - Compose backup service is present. Live backup restore, compose procedures, and acceptance measurements have not been verified.
 - Docker is deferred in this environment. Do not run Docker here; use local PostgreSQL where possible.
 
 ## Blocked acceptance
 - Live compose, chapter 18 procedures, restore timing, access matrix, load and chaos checks need the Docker-enabled release environment.
 - Local PostgreSQL setup did not complete; `scripts/db status` and database integration tests fail with password authentication for `agenthub`. `.env` is local and ignored. Do not commit it.
-- Claude/OpenCode live acceptance needs their CLIs and provider credentials. Voice acceptance needs LiveKit, STT, and TTS.
+- Claude/OpenCode live acceptance is blocked: their CLIs are missing and no Anthropic API key is configured. Voice acceptance needs reachable LiveKit, STT, and TTS services.
 - Playwright/accessibility and network-cut acceptance remain unverified.
 - Apply `v1.0.0` only after every 17.2 requirement passes.
 

@@ -2,8 +2,9 @@
 
 Generated during M10 hardening. One row per requirement from spec section 17.2
 (acceptance matrix), with pass/fail/blocked status, the command used, and the
-evidence. The latest independent typecheck, lint, and build pass. The latest
-test run is blocked by local PostgreSQL authentication; see the results below.
+evidence. The full dependency audit, typecheck, lint, build,
+and focused adapter/voice tests pass. Full verification remains blocked by
+local PostgreSQL authentication; see the results below.
 
 Docker Desktop's Linux engine is not accessible in this environment
 (`deferred: docker`), so acceptance that requires a live compose stack, real
@@ -33,7 +34,9 @@ Latest independent checks:
 - `corepack pnpm -s run typecheck` — PASS.
 - `corepack pnpm -s run lint` — PASS.
 - `corepack pnpm -s run build` — PASS.
-- `scripts/verify` — FAIL at test: the generated local `.env` points at PostgreSQL, which rejects the configured `agenthub` password. The test run reported 37 passed, 45 skipped, and 1 failed; 10 test files could not complete setup. Configure local PostgreSQL credentials before treating database integration tests as passing.
+- `corepack pnpm audit` — PASS; no known vulnerabilities after updating `ws` to 8.23.4, `node-pg-migrate` to 9.0.1, and Vitest to 4.1.12.
+- Focused OpenCode adapter and voice gateway tests — PASS (8 tests on Vitest 4).
+- `scripts/verify` — FAIL at test: PostgreSQL rejects the configured `agenthub` credentials. The test run reported 37 passed, 45 skipped, and 1 failed; 10 test files could not complete setup. Database integration tests are not verified.
 
 An earlier `scripts/verify` run passed before `.env` was created, when database integration tests were skipped. That result does not verify the database-backed tests.
 
