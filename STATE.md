@@ -19,7 +19,7 @@ Keep this file under 60 lines. Replace old progress notes instead of appending.
 | M10 | Hardening and release acceptance | in progress |
 
 ## Current
-M10 code is implemented; release acceptance is incomplete. `scripts/verify` last passed typecheck, lint, tests, and build. Re-run it after changes.
+M10 code is implemented; release acceptance is incomplete. Latest typecheck, lint, and build pass. The test step now fails because local PostgreSQL rejects the configured `agenthub` credentials.
 - Implemented alerts, dashboard banner, audit retention, credential expiry, REST rate limiting, and log-redaction tests.
 - Added compose services, deployment configs, Trivy CI scan, load and chaos scripts, and `docs/acceptance-report.md`.
 - Compose backup service is present. Live backup restore, compose procedures, and acceptance measurements have not been verified.
@@ -27,7 +27,7 @@ M10 code is implemented; release acceptance is incomplete. `scripts/verify` last
 
 ## Blocked acceptance
 - Live compose, chapter 18 procedures, restore timing, access matrix, load and chaos checks need the Docker-enabled release environment.
-- Local PostgreSQL setup could not authenticate as the `postgres` superuser. Run `bash use-local-postgres.sh` in an interactive terminal and enter the password there; do not share it. `.env` was generated but the role/databases are not ready yet.
+- Local PostgreSQL setup did not complete; `scripts/db status` and database integration tests fail with password authentication for `agenthub`. `.env` is local and ignored. Do not commit it.
 - Claude/OpenCode live acceptance needs their CLIs and provider credentials. Voice acceptance needs LiveKit, STT, and TTS.
 - Playwright/accessibility and network-cut acceptance remain unverified.
 - Apply `v1.0.0` only after every 17.2 requirement passes.
