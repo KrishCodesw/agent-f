@@ -46,6 +46,7 @@ jobs:
     needs: [verify]
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         image:
           - name: hub
