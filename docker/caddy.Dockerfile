@@ -1,18 +1,20 @@
-# Build Caddy from a pinned release with patched Go dependencies.
+# Build a pinned Caddy release with patched Go dependencies.
 FROM golang:1.27.5-alpine AS caddy-build
 RUN apk add --no-cache git
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7
 RUN xcaddy build v2.11.9 \
-    --with github.com/smallstep/certificates@v0.31.0 \
-    --with github.com/klauspost/compress@v1.20.3 \
-    --with golang.org/x/net@v0.65.0 \
+    --replace github.com/smallstep/certificates=github.com/smallstep/certificates@v0.31.0 \
+    --replace go.step.sm/crypto=go.step.sm/crypto@v0.95.0 \
+    --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.3 \
+    --replace golang.org/x/net=golang.org/x/net@v0.65.0 \
     --output /usr/bin/caddy
 RUN go version -m /usr/bin/caddy > /tmp/caddy-build-info \
     && grep -Fq 'go1.27.5' /tmp/caddy-build-info \
-    && grep -Fq 'github.com/smallstep/certificates v0.31.0' /tmp/caddy-build-info \
-    && grep -Fq 'github.com/klauspost/compress v1.20.3' /tmp/caddy-build-info \
-    && grep -Fq 'golang.org/x/net v0.65.0' /tmp/caddy-build-info \
-    && grep -Fq 'github.com/go-jose/go-jose/v4 v4.1.9' /tmp/caddy-build-info \
+    && grep -Eq 'github.com/smallstep/certificates[[:space:]]+v0.31.0' /tmp/caddy-build-info \
+    && grep -Eq 'go.step.sm/crypto[[:space:]]+v0.95.0' /tmp/caddy-build-info \
+    && grep -Eq 'github.com/klauspost/compress[[:space:]]+v1.20.3' /tmp/caddy-build-info \
+    && grep -Eq 'golang.org/x/net[[:space:]]+v0.65.0' /tmp/caddy-build-info \
+    && grep -Eq 'github.com/go-jose/go-jose/v4[[:space:]]+v4.1.9' /tmp/caddy-build-info \
     && ! grep -Fq 'github.com/go-jose/go-jose/v3' /tmp/caddy-build-info
 
 FROM node:24-slim AS web
