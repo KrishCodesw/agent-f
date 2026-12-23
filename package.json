@@ -8,7 +8,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint packages",
-    "test": "vitest run --passWithNoTests --configLoader runner",
+    "test": "vitest run --passWithNoTests",
     "build": "tsc -b tsconfig.build.json",
     "verify": "scripts/verify",
     "load:emit": "corepack pnpm --filter @agent-hub/hub exec tsx ../../load/emit.ts"
@@ -21,7 +21,7 @@
     "prettier": "^3.6.2",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.35.0",
-    "vitest": "^3.2.4",
+    "vitest": "^4.1.12",
     "zod": "^4.6.7"
   }
 }
