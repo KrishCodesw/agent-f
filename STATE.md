@@ -27,6 +27,7 @@ M10 code is implemented; release acceptance is incomplete. `scripts/verify` last
 
 ## Blocked acceptance
 - Live compose, chapter 18 procedures, restore timing, access matrix, load and chaos checks need the Docker-enabled release environment.
+- Local PostgreSQL setup could not authenticate as the `postgres` superuser. Run `bash use-local-postgres.sh` in an interactive terminal and enter the password there; do not share it. `.env` was generated but the role/databases are not ready yet.
 - Claude/OpenCode live acceptance needs their CLIs and provider credentials. Voice acceptance needs LiveKit, STT, and TTS.
 - Playwright/accessibility and network-cut acceptance remain unverified.
 - Apply `v1.0.0` only after every 17.2 requirement passes.
