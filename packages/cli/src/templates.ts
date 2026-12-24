@@ -17,8 +17,8 @@ function nodeBuild(context: string, args: Record<string, string>, dockerfile = "
   return lines.join("\n");
 }
 
-function plainBuild(context: string): string {
-  return `    build:\n      context: ${JSON.stringify(context)}`;
+function plainBuild(context: string, dockerfile: string): string {
+  return `    build:\n      context: ${JSON.stringify(context)}\n      dockerfile: ${JSON.stringify(dockerfile)}`;
 }
 
 /** Local single-user stack. All host ports bind to loopback only. */
@@ -146,7 +146,7 @@ export function renderCompose(options: ComposeOptions): string {
     "  stt:",
     "    image: ${IMAGE_PREFIX}-stt:${IMAGE_TAG}",
   );
-  if (root) lines.push(plainBuild(`${root}/services/stt`));
+  if (root) lines.push(plainBuild(root, "services/stt/Dockerfile"));
   lines.push(
     "    restart: unless-stopped",
     "    volumes:",
@@ -156,7 +156,7 @@ export function renderCompose(options: ComposeOptions): string {
     "  tts:",
     "    image: ${IMAGE_PREFIX}-tts:${IMAGE_TAG}",
   );
-  if (root) lines.push(plainBuild(`${root}/services/tts`));
+  if (root) lines.push(plainBuild(root, "services/tts/Dockerfile"));
   lines.push(
     "    restart: unless-stopped",
     "    networks: [app]",

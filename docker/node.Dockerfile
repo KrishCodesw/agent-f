@@ -45,6 +45,7 @@ COPY packages/connector/package.json packages/connector/package.json
 COPY packages/voice-gateway/package.json packages/voice-gateway/package.json
 COPY packages/cli/package.json packages/cli/package.json
 COPY LICENSE /app/LICENSE
+COPY THIRD_PARTY_NOTICES.md /app/THIRD_PARTY_NOTICES.md
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/packages/hub/migrations ./dist/packages/hub/migrations
 EXPOSE 8080 9100

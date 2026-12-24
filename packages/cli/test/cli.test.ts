@@ -68,7 +68,8 @@ describe("cli templates", () => {
     expect(compose).toContain('context: "C:/repo"');
     expect(compose).toContain('PACKAGE: "connector"');
     expect(compose).toContain('EXTRA_NPM: "opencode-ai"');
-    expect(compose).toContain('context: "C:/repo/services/stt"');
+    expect(compose).toContain('dockerfile: "services/stt/Dockerfile"');
+    expect(compose).toContain('dockerfile: "services/tts/Dockerfile"');
   });
 
   it("renders local Caddy and LiveKit configs", () => {

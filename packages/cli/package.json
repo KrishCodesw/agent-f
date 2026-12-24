@@ -9,13 +9,15 @@
   },
   "files": [
     "dist",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
     "node": ">=24 <25"
   },
   "scripts": {
     "build": "tsc -p tsconfig.publish.json",
+    "prepack": "node -e \"const fs=require('node:fs');for(const f of ['LICENSE','THIRD_PARTY_NOTICES.md'])fs.copyFileSync('../../'+f,f)\"",
     "typecheck": "corepack pnpm --dir ../.. run typecheck",
     "lint": "corepack pnpm --dir ../.. run lint",
     "test": "corepack pnpm --dir ../.. run test"

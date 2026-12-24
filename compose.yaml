@@ -134,14 +134,18 @@ services:
     networks: [app]
 
   stt:
-    build: ./services/stt
+    build:
+      context: .
+      dockerfile: services/stt/Dockerfile
     restart: unless-stopped
     volumes:
       - stt_models:/models
     networks: [app]
 
   tts:
-    build: ./services/tts
+    build:
+      context: .
+      dockerfile: services/tts/Dockerfile
     restart: unless-stopped
     networks: [app]
 

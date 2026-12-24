@@ -1,6 +1,7 @@
 {
   "name": "agent-hub",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "packageManager": "pnpm@10.12.1",
   "engines": {
     "node": ">=24 <25"

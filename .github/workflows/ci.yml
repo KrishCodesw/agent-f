@@ -52,11 +52,20 @@ jobs:
           - name: hub
             dockerfile: docker/node.Dockerfile
             args: "--build-arg PACKAGE=hub"
+          - name: runner
+            dockerfile: docker/node.Dockerfile
+            args: "--build-arg PACKAGE=connector --build-arg EXTRA_NPM=opencode-ai"
           - name: voice-gateway
             dockerfile: docker/node.Dockerfile
             args: "--build-arg PACKAGE=voice-gateway"
           - name: caddy
             dockerfile: docker/caddy.Dockerfile
+            args: ""
+          - name: stt
+            dockerfile: services/stt/Dockerfile
+            args: ""
+          - name: tts
+            dockerfile: services/tts/Dockerfile
             args: ""
     steps:
       - uses: actions/checkout@v4

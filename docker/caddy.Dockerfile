@@ -24,6 +24,13 @@ COPY . .
 RUN pnpm install --frozen-lockfile && pnpm --filter web build
 
 FROM caddy:2.11.9-alpine
+ARG VERSION="dev"
+LABEL org.opencontainers.image.title="agent-hub-caddy" \
+      org.opencontainers.image.source="https://github.com/KrishCodesw/agent-f" \
+      org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
+      org.opencontainers.image.version=$VERSION
 COPY --from=caddy-build /usr/bin/caddy /usr/bin/caddy
 COPY --from=web /repo/packages/web/dist /srv/web
+COPY --from=web /repo/LICENSE /srv/LICENSE
+COPY --from=web /repo/THIRD_PARTY_NOTICES.md /srv/THIRD_PARTY_NOTICES.md
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
