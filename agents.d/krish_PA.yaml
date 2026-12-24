@@ -1,0 +1,8 @@
+hubUrl: ws://127.0.0.1:8080/v1/connector
+tokenFile: D:/agent-hub/agent-hub/agents.d/krish_PA.token
+agentId: 5052c2e3-23e8-416f-82c7-90b5ad7e65fb
+agentName: krish_PA
+kind: opencode
+workspace: D:/agent-hub/agent-hub
+model: nemotron-3.5-lightning-free
+outbox: D:/agent-hub/agent-hub/agents.d/krish_PA.outbox.jsonl

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import yaml from "js-yaml";
+import { load as loadYaml } from "js-yaml";
 import { ClaudeCodeAdapter } from "../../shared/src/claude-code-adapter.js";
 import { OpenCodeAdapter } from "../../shared/src/opencode-adapter.js";
 import type { AgentAdapter } from "../../shared/src/agent-adapter.js";
@@ -39,7 +39,7 @@ function nameToUUID(name: string): string {
 
 async function loadConfig(path: string): Promise<AgentConfig> {
   const text = await readFile(path, "utf8");
-  return yaml.load(text) as unknown as AgentConfig;
+  return loadYaml(text) as unknown as AgentConfig;
 }
 
 interface RunningAgent {
