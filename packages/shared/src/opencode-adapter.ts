@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AgentEvent, ApprovalRequestedPayload } from "./schemas.js";
 import type { AgentAdapter } from "./agent-adapter.js";
+import { truncateEventText } from "./text.js";
 import {
   OpenCode,
   type OpenCodeEvent,
@@ -48,9 +49,7 @@ function now(): string {
 }
 
 function truncateText(text: string): { text: string; truncated: boolean } {
-  const MAX_TEXT_CHARS = 4096;
-  if (text.length <= MAX_TEXT_CHARS) return { text, truncated: false };
-  return { text: text.slice(0, MAX_TEXT_CHARS), truncated: true };
+  return truncateEventText(text);
 }
 
 function contentToText(content: unknown): string {

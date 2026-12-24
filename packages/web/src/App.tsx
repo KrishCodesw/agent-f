@@ -23,10 +23,10 @@ import Square from "lucide-react/icons/square";
 import X from "lucide-react/icons/x";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react";
 import { Room } from "livekit-client";
+import { groupMessageEvents, type DashboardEvent } from "./events.js";
 import {
   DashboardFrameSchema,
   type DashboardFrame,
-  type HubEvent,
 } from "../../shared/src/schemas.js";
 type Role = "admin" | "operator" | "viewer";
 type AgentState = "offline" | "idle" | "working" | "waiting_approval" | "error";
@@ -94,11 +94,6 @@ interface AuditEntry {
   action: string;
   target: string | null;
   detail: Record<string, unknown>;
-}
-
-interface DashboardEvent {
-  seq: number;
-  event: HubEvent;
 }
 
 interface Problem {
@@ -813,6 +808,7 @@ function AgentDetail({ agent, operator, csrfToken, events, onBack, onChanged }: 
   const [now, setNow] = useState(Date.now());
   const streamRef = useRef<HTMLDivElement>(null);
   const previousEventSeq = useRef(events.at(-1)?.seq ?? 0);
+  const displayEvents = useMemo(() => groupMessageEvents(events), [events]);
   const canOperate = operator.role === "admin" || operator.role === "operator";
   const isOffline = agent.state === "offline";
   const isWorking = agent.state === "working" || agent.state === "waiting_approval";
@@ -905,9 +901,9 @@ function AgentDetail({ agent, operator, csrfToken, events, onBack, onChanged }: 
             </button>
           </div>
           <div className="stream-list" ref={streamRef} onScroll={onStreamScroll}>
-            {events.length === 0 ? (
+            {displayEvents.length === 0 ? (
               <div className="stream-empty"><Activity size={20} /><span>No events yet</span></div>
-            ) : events.map((item) => <EventRow key={item.seq} item={item} />)}
+            ) : displayEvents.map((item) => <EventRow key={item.seq} item={item} />)}
           </div>
           {!autoScroll && newEvents > 0 && <button className="jump-latest" onClick={jumpToLatest}><ArrowDown size={14} /> {newEvents} new events</button>}
           {!autoScroll && newEvents === 0 && <button className="jump-latest muted-jump" onClick={jumpToLatest}><ArrowDown size={14} /> Jump to latest</button>}

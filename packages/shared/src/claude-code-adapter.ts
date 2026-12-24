@@ -2,22 +2,18 @@ import { readFile, writeFile } from "node:fs/promises";
 import { type AgentEvent, type ApprovalRequestedPayload } from "./schemas.js";
 import type { AgentAdapter } from "./agent-adapter.js";
 import { PolicyEngine, type ToolPolicy } from "./policy-engine.js";
+import { truncateEventText } from "./text.js";
 import { query, type SDKMessage, type SDKResultSuccess, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 export type { SDKMessage };
 
 const NO_API_KEY = "no_api_key";
-// Long text is truncated so emitted events stay under the sequencer's
-// 64 KB payload limit (spec 7 / sequencer.ts).
-const MAX_TEXT_CHARS = 4096;
-
 function now(): string {
   return new Date().toISOString();
 }
 
 function truncateText(text: string): { text: string; truncated: boolean } {
-  if (text.length <= MAX_TEXT_CHARS) return { text, truncated: false };
-  return { text: text.slice(0, MAX_TEXT_CHARS), truncated: true };
+  return truncateEventText(text);
 }
 
 function previewApprovalInput(input: Record<string, unknown>): unknown {
@@ -51,12 +47,12 @@ export function mapSDKMessage(agentId: string, taskId: string | null, message: S
           fullText += block.text;
           events.push(makeEvent(agentId, taskId, "message.chunk", { role: "assistant", text: block.text }));
         } else if (block.type === "tool_use") {
-          const input = typeof block.input === "string" ? truncateText(block.input).text : block.input;
+          const input = typeof block.input === "string" ? truncateText(block.input) : { text: block.input, truncated: false };
           events.push(makeEvent(agentId, taskId, "tool.call", {
             callId: block.id,
             name: block.name,
-            input,
-            truncated: typeof block.input === "string" && block.input.length > MAX_TEXT_CHARS,
+            input: input.text,
+            truncated: input.truncated,
           }));
         }
       }
