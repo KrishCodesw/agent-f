@@ -37,8 +37,6 @@ services:
     build:
       context: .
       dockerfile: docker/node.Dockerfile
-      args:
-        PACKAGE: hub
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -67,7 +65,6 @@ services:
       context: .
       dockerfile: docker/node.Dockerfile
       args:
-        PACKAGE: connector
         EXTRA_NPM: opencode-ai
     restart: unless-stopped
     read_only: true
@@ -115,8 +112,6 @@ services:
     build:
       context: .
       dockerfile: docker/node.Dockerfile
-      args:
-        PACKAGE: voice-gateway
     restart: unless-stopped
     environment:
       NODE_ENV: production

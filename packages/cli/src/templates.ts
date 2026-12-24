@@ -48,7 +48,7 @@ export function renderCompose(options: ComposeOptions): string {
     "  hub:",
     "    image: ${IMAGE_PREFIX}-hub:${IMAGE_TAG}",
   ];
-  if (root) lines.push(nodeBuild(root, { PACKAGE: "hub" }));
+  if (root) lines.push(nodeBuild(root, {}));
   lines.push(
     "    restart: unless-stopped",
     "    environment:",
@@ -81,7 +81,7 @@ export function renderCompose(options: ComposeOptions): string {
     "  runner:",
     "    image: ${IMAGE_PREFIX}-runner:${IMAGE_TAG}",
   );
-  if (root) lines.push(nodeBuild(root, { PACKAGE: "connector", EXTRA_NPM: "opencode-ai" }));
+  if (root) lines.push(nodeBuild(root, { EXTRA_NPM: "opencode-ai" }));
   lines.push(
     "    restart: unless-stopped",
     "    environment:",
@@ -125,7 +125,7 @@ export function renderCompose(options: ComposeOptions): string {
     "  voice-gateway:",
     "    image: ${IMAGE_PREFIX}-voice-gateway:${IMAGE_TAG}",
   );
-  if (root) lines.push(nodeBuild(root, { PACKAGE: "voice-gateway" }));
+  if (root) lines.push(nodeBuild(root, {}));
   lines.push(
     "    restart: unless-stopped",
     "    environment:",

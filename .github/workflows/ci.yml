@@ -51,13 +51,13 @@ jobs:
         image:
           - name: hub
             dockerfile: docker/node.Dockerfile
-            args: "--build-arg PACKAGE=hub"
+            args: ""
           - name: runner
             dockerfile: docker/node.Dockerfile
-            args: "--build-arg PACKAGE=connector --build-arg EXTRA_NPM=opencode-ai"
+            args: "--build-arg EXTRA_NPM=opencode-ai"
           - name: voice-gateway
             dockerfile: docker/node.Dockerfile
-            args: "--build-arg PACKAGE=voice-gateway"
+            args: ""
           - name: caddy
             dockerfile: docker/caddy.Dockerfile
             args: ""

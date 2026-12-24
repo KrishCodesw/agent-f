@@ -66,8 +66,8 @@ describe("cli templates", () => {
   it("adds build sections for repository checkouts", () => {
     const compose = renderCompose({ buildContext: "C:/repo" });
     expect(compose).toContain('context: "C:/repo"');
-    expect(compose).toContain('PACKAGE: "connector"');
     expect(compose).toContain('EXTRA_NPM: "opencode-ai"');
+    expect(compose).not.toContain("PACKAGE:");
     expect(compose).toContain('dockerfile: "services/stt/Dockerfile"');
     expect(compose).toContain('dockerfile: "services/tts/Dockerfile"');
   });
