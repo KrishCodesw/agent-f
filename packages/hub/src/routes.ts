@@ -138,10 +138,22 @@ export function registerRoutes(
   sockets: CommandSocketRegistry,
   config: HubConfig,
 ): void {
+  const localMode = config.AUTH_MODE === "local";
+  // __Host- cookies require Secure. Local mode runs over http://localhost.
+  const sessionCookie = localMode ? "ah_session" : SESSION_COOKIE;
+  const cookieSecure = !localMode;
+
   // ------------------------------------------------------------------ auth
+  // Public: lets the login page hide the TOTP field in local mode.
+  server.get("/auth/mode", async (_request, reply) => {
+    reply.send(localMode
+      ? { authMode: "local", localEmail: config.LOCAL_ADMIN_EMAIL }
+      : { authMode: "totp" });
+  });
+
   // ------------------------------------------------------- session middleware
   server.addHook("preHandler", async (request, reply) => {
-    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
+    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[sessionCookie];
     if (!cookieValue) return;
     const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
     if (!signed || !signed.valid || typeof signed.value !== "string") return;
@@ -162,10 +174,10 @@ export function registerRoutes(
     sessionStore.touch(signed.value);
     // Renew the idle cookie on each valid request so active operators stay
     // signed in (absolute 12 h limit still enforced server-side).
-    reply.setCookie(SESSION_COOKIE, signed.value, {
+    reply.setCookie(sessionCookie, signed.value, {
       path: "/",
       httpOnly: true,
-      secure: true,
+      secure: cookieSecure,
       sameSite: "strict",
       signed: true,
       maxAge: Math.floor(SESSION_IDLE_MS / 1000),
@@ -186,10 +198,11 @@ export function registerRoutes(
     "/auth/login",
     async (request, reply) => {
       const { email, password, code } = request.body;
-      if (typeof email !== "string" || typeof password !== "string" || typeof code !== "string") {
-        reply.code(400).send(problem("invalid_request", "email, password and code are required", 400));
+      if (typeof email !== "string" || typeof password !== "string" || (!localMode && typeof code !== "string")) {
+        reply.code(400).send(problem("invalid_request", localMode ? "email and password are required" : "email, password and code are required", 400));
         return;
       }
+      const invalidMessage = localMode ? "Invalid email or password" : "Invalid email, password or code";
 
       const clientIp = request.ip;
       if (lockoutStore.isLocked(email) || lockoutStore.isLocked(clientIp)) {
@@ -206,7 +219,7 @@ export function registerRoutes(
         lockoutStore.recordFailure(email);
         lockoutStore.recordFailure(clientIp);
         await auditLog(pool, "system", "login_failed", email, { reason: "unknown_operator" });
-        reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
+        reply.code(401).send(problem("invalid_credentials", invalidMessage, 401));
         return;
       }
       if (operator.disabled_at) {
@@ -231,26 +244,28 @@ export function registerRoutes(
           reason: "wrong_password",
           operator_id: operator.id,
         }, operator.id);
-        reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
+        reply.code(401).send(problem("invalid_credentials", invalidMessage, 401));
         return;
       }
 
-      let totpOk = false;
-      try {
-        const secret = await decryptTotpSecret(operator.totp_secret_enc);
-        totpOk = verifyTotp(code, secret);
-      } catch {
-        totpOk = false;
-      }
-      if (!totpOk) {
-        lockoutStore.recordFailure(email);
-        lockoutStore.recordFailure(clientIp);
-        await auditLog(pool, "operator", "login_failed", email, {
-          reason: "wrong_totp",
-          operator_id: operator.id,
-        }, operator.id);
-        reply.code(401).send(problem("invalid_credentials", "Invalid email, password or code", 401));
-        return;
+      if (!localMode) {
+        let totpOk = false;
+        try {
+          const secret = await decryptTotpSecret(operator.totp_secret_enc);
+          totpOk = verifyTotp(typeof code === "string" ? code : "", secret);
+        } catch {
+          totpOk = false;
+        }
+        if (!totpOk) {
+          lockoutStore.recordFailure(email);
+          lockoutStore.recordFailure(clientIp);
+          await auditLog(pool, "operator", "login_failed", email, {
+            reason: "wrong_totp",
+            operator_id: operator.id,
+          }, operator.id);
+          reply.code(401).send(problem("invalid_credentials", invalidMessage, 401));
+          return;
+        }
       }
 
       lockoutStore.clear(email);
@@ -261,10 +276,10 @@ export function registerRoutes(
       const csrfToken = makeCsrfToken();
       const sessionHash = sessionStore.create(sessionId, operator.id, csrfToken);
 
-      reply.setCookie(SESSION_COOKIE, sessionHash, {
+      reply.setCookie(sessionCookie, sessionHash, {
         path: "/",
         httpOnly: true,
-        secure: true,
+        secure: cookieSecure,
         sameSite: "strict",
         signed: true,
         maxAge: Math.floor(SESSION_IDLE_MS / 1000),
@@ -278,14 +293,14 @@ export function registerRoutes(
   );
 
   server.post("/auth/logout", async (request, reply) => {
-    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
+    const cookieValue = (request as unknown as { cookies?: Record<string, string> }).cookies?.[sessionCookie];
     if (cookieValue) {
       const signed = (request as unknown as { unsignCookie: (value: string) => { valid: boolean; value?: string } | false }).unsignCookie(cookieValue);
       if (signed && signed.valid && typeof signed.value === "string") {
         sessionStore.delete(signed.value);
       }
     }
-    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    reply.clearCookie(sessionCookie, { path: "/" });
     reply.send({ ok: true });
   });
 

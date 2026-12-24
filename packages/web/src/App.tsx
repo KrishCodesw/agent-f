@@ -570,17 +570,39 @@ function Login({ onLogin }: { onLogin: (operator: Operator, csrfToken: string) =
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [authMode, setAuthMode] = useState<"totp" | "local" | null>(null);
+  const [localEmail, setLocalEmail] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void api<{ authMode: "totp" | "local"; localEmail?: string }>("/auth/mode")
+      .then((result) => {
+        if (!active) return;
+        setAuthMode(result.authMode);
+        if (result.authMode === "local") {
+          setLocalEmail(result.localEmail ?? "");
+          setEmail((current) => current || result.localEmail || "");
+        }
+      })
+      .catch(() => {
+        if (active) setAuthMode("totp");
+      });
+    return () => { active = false; };
+  }, []);
+
+  const localMode = authMode === "local";
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setSubmitting(true);
     setError("");
     try {
+      const body = localMode ? { email, password } : { email, password, code };
       const result = await api<{ operator: Operator; csrfToken: string }>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password, code }),
+        body: JSON.stringify(body),
       });
       onLogin(result.operator, result.csrfToken);
     } catch (cause) {
@@ -596,17 +618,17 @@ function Login({ onLogin }: { onLogin: (operator: Operator, csrfToken: string) =
         <div className="login-mark"><Activity size={20} /></div>
         <div className="eyebrow">AGENT HUB / OPERATIONS</div>
         <h1 id="login-title">Sign in</h1>
-        <p className="login-subtitle">Continue to your agent fleet.</p>
+        <p className="login-subtitle">{localMode ? "Local mode: use the password shown by your CLI." : "Continue to your agent fleet."}</p>
         <form className="login-form" onSubmit={(event) => void submit(event)}>
-          <label>Email<input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+          <label>Email<input type="email" autoComplete="username" required value={localMode && localEmail ? localEmail : email} readOnly={localMode && Boolean(localEmail)} onChange={(event) => setEmail(event.target.value)} /></label>
           <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-          <label>Authenticator code<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} /></label>
+          {!localMode && <label>Authenticator code<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} /></label>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <button className="primary-button login-submit" disabled={submitting}>
             {submitting ? "Signing in..." : "Sign in"}<ChevronDown size={16} className="rotate-[-90deg]" />
           </button>
         </form>
-        <div className="login-foot"><Shield size={14} /> Secured operator session</div>
+        <div className="login-foot"><Shield size={14} /> {localMode ? "Local password sign-in (loopback only)" : "Secured operator session"}</div>
       </section>
       <aside className="login-side" aria-hidden="true">
         <div className="signal-rings"><span /><span /><span /><i /></div>

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { parseConfig, type HubConfig } from "./config.js";
 import { registerRoutes, registerVoiceInternalRoutes, registerAlertsInternalRoutes } from "./routes.js";
-import { SessionStore, LockoutStore } from "./auth.js";
+import { SessionStore, LockoutStore, hashPassword, encryptTotpSecret, makeTotpSecret } from "./auth.js";
 import { createEventMetrics, EventPipeline } from "./event-pipeline.js";
 import { DashboardBroadcaster } from "./dashboard.js";
 import { AlertsManager } from "./alerts.js";
@@ -119,6 +119,26 @@ export function createHub(config: HubConfig, options: { logStream?: NodeJS.Writa
         migrationsTable: "pgmigrations",
         log: () => undefined,
       });
+      if (config.AUTH_MODE === "local") {
+        const email = config.LOCAL_ADMIN_EMAIL;
+        const password = config.LOCAL_ADMIN_PASSWORD;
+        if (!email || !password) throw new Error("Local mode requires LOCAL_ADMIN_EMAIL and LOCAL_ADMIN_PASSWORD");
+        const passwordHash = await hashPassword(password);
+        // TOTP is not checked in local mode. Store a random encrypted secret so
+        // the column stays non-null and no usable secret is known to anyone.
+        const totpEnc = await encryptTotpSecret(makeTotpSecret());
+        await pool.query(
+          `INSERT INTO operators (id, email, password_hash, totp_secret_enc, role)
+           VALUES (gen_random_uuid(), $1, $2, $3, 'admin')
+           ON CONFLICT (email) DO UPDATE
+           SET password_hash = EXCLUDED.password_hash,
+               totp_secret_enc = EXCLUDED.totp_secret_enc,
+               role = 'admin',
+               disabled_at = NULL`,
+          [email, passwordHash, totpEnc],
+        );
+        server.log.info({ email }, "Local admin account ready");
+      }
       await eventPipeline.refreshAgentGauge();
       presence.start();
       stopRetention = startEventRetention(pool);
