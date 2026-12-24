@@ -2,7 +2,7 @@
 FROM node:24-trixie-slim AS build
 WORKDIR /app
 RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/hub/package.json packages/hub/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web/package.json packages/web/package.json
@@ -16,7 +16,7 @@ RUN pnpm build
 FROM node:24-trixie-slim AS prod-deps
 WORKDIR /app
 RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY packages/hub/package.json packages/hub/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web/package.json packages/web/package.json

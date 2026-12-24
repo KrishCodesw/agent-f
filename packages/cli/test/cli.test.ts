@@ -80,5 +80,9 @@ describe("cli templates", () => {
     const livekit = renderLivekitConfig();
     expect(livekit).toContain("node_ip: 127.0.0.1");
     expect(livekit).toContain("use_external_ip: false");
+    // 50000-50059 is reserved by Windows Hyper-V, so local mode uses 51000.
+    expect(livekit).toContain("port_range_start: 51000");
+    expect(livekit).toContain("port_range_end: 51010");
+    expect(renderCompose({})).toContain("127.0.0.1:51000-51010:51000-51010/udp");
   });
 });

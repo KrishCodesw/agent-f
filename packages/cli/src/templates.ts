@@ -119,7 +119,7 @@ export function renderCompose(options: ComposeOptions): string {
     "      - ./livekit.local.yaml:/etc/livekit.yaml:ro",
     "    ports:",
     "      - \"127.0.0.1:7881:7881\"",
-    "      - \"127.0.0.1:50000-50010:50000-50010/udp\"",
+    "      - \"127.0.0.1:51000-51010:51000-51010/udp\"",
     "    networks: [app]",
     "",
     "  voice-gateway:",
@@ -210,8 +210,8 @@ log_level: info
 rtc:
   node_ip: 127.0.0.1
   tcp_port: 7881
-  port_range_start: 50000
-  port_range_end: 50010
+  port_range_start: 51000
+  port_range_end: 51010
   use_external_ip: false
 `;
 }

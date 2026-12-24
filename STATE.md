@@ -31,6 +31,7 @@ Local onboarding work is in progress on top of M10.
 - M5 requires `agentId`; M6 adds `approval_request` and `policies`; M1 uses ephemeral test ports/in-memory sessions; M2 adds hub offline events.
 - Local mode adds `AUTH_MODE=local`, `LOCAL_ADMIN_EMAIL`, `LOCAL_ADMIN_PASSWORD`, `/v1/auth/mode`, and cookie `ah_session` without `Secure`; config rejects non-loopback `HUB_HOST` when local. Production keeps TOTP and `__Host-ah_session`.
 - Hub writes Lane A/B connector configs under `RUNNER_DIR` when set; runner polls `RUNNER_STATE_DIR` every 2s and uses `RUNNER_WORKSPACE_ROOT` and `RUNNER_HUB_URL`.
+- Local mode maps LiveKit media UDP to loopback ports 51000-51010 instead of 50000-50010 because Windows Hyper-V reserves 50000-50059. Production keeps 50000-50200.
 
 ## Decisions
 - Docker Desktop is required for the one-command local flow; local PostgreSQL remains for development and tests.
