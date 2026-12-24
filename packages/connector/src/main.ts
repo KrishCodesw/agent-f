@@ -136,6 +136,7 @@ export class Runner {
   private readonly singleConfigPath: string;
   private readonly running = new Map<string, RunningAgent>();
   private reloading = false;
+  private pollTimer: NodeJS.Timeout | undefined;
 
   constructor(args: { agentsDir?: string; config?: string }) {
     if (args.config) {
@@ -159,6 +160,11 @@ export class Runner {
     process.on("SIGHUP", () => {
       void this.reloadAgents();
     });
+    // Local hubs write config files on demand; poll so new agents start and
+    // removed agents stop without an external reload signal.
+    this.pollTimer = setInterval(() => {
+      void this.reloadAgents();
+    }, 2000);
     return new Promise(() => {});
   }
 
@@ -231,6 +237,10 @@ export class Runner {
   }
 
   async stop(): Promise<void> {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = undefined;
+    }
     for (const agent of this.running.values()) {
       await agent.stop().catch(() => undefined);
     }

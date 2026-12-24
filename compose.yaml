@@ -78,6 +78,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       HOME: /state
       AGENTS_DIR: /etc/agent-hub/agents.d
+    command: ["node", "dist/packages/connector/src/main.js", "--agents-dir", "/etc/agent-hub/agents.d"]
     volumes:
       - ./agents.d:/etc/agent-hub/agents.d:ro
       - workspaces:/srv/workspaces
@@ -128,6 +129,7 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       STT_URL: http://stt:8001
       TTS_URL: http://tts:8002
+    command: ["node", "dist/packages/voice-gateway/src/main.js"]
     depends_on: [hub, livekit, stt, tts]
     networks: [app]
 

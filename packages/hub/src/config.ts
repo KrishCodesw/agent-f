@@ -19,6 +19,12 @@ const environmentSchema = z.object({
   // URL of the voice-gateway service, e.g. http://voice-gateway:8090.
   // Optional: voice calls are unavailable when it is not configured.
   VOICE_GATEWAY_URL: z.string().url().optional(),
+  // When set, the hub writes connector YAML and token files for agents it
+  // creates so the local runner can start them without manual file edits.
+  RUNNER_DIR: z.string().min(1).optional(),
+  RUNNER_HUB_URL: z.string().min(1).default("ws://hub:8080/v1/connector"),
+  RUNNER_WORKSPACE_ROOT: z.string().min(1).default("/srv/workspaces"),
+  RUNNER_STATE_DIR: z.string().min(1).default("/state"),
 });
 
 export type HubConfig = z.infer<typeof environmentSchema>;

@@ -25,6 +25,7 @@ import type { HubConfig } from "./config.js";
 import { sendApprovalDecision } from "./approval-commands.js";
 import { AlertsManager } from "./alerts.js";
 import { AccessToken, VideoGrant } from "livekit-server-sdk";
+import { removeRunnerConfig, runnerEnabled, setRunnerEnabled, writeRunnerConfig } from "./runner-config.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -362,11 +363,33 @@ export function registerRoutes(
            VALUES ($1,$2,$3,$4,$5) RETURNING id, name, kind, state`,
           [parsed.name, parsed.kind, parsed.lane, parsed.host_label, parsed.workspace_path ?? null],
         );
-        await auditLog(pool, "operator", "agent_create", result.rows[0].id, {
+        const agent = result.rows[0] as { id: string; name: string; kind: string; state: string };
+        if (runnerEnabled(config) && (parsed.kind === "opencode" || parsed.kind === "claude_code")) {
+          const token = "ahc_" + randomBytes(32).toString("base64url");
+          const tokenHash = createHash("sha256").update(token).digest("hex");
+          const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+          const credential = await pool.query(
+            `INSERT INTO credentials (id, agent_id, kind, token_hash, expires_at)
+             VALUES (gen_random_uuid(), $1, 'connector', $2, $3) RETURNING id`,
+            [agent.id, tokenHash, expiresAt],
+          );
+          await writeRunnerConfig(config, {
+            id: agent.id,
+            name: agent.name,
+            kind: agent.kind,
+            workspacePath: parsed.workspace_path ?? null,
+          }, token);
+          await auditLog(pool, "operator", "credential_create", credential.rows[0].id, {
+            agent_id: agent.id,
+            kind: "connector",
+            runner: true,
+          }, request.operator!.id);
+        }
+        await auditLog(pool, "operator", "agent_create", agent.id, {
           name: parsed.name,
           kind: parsed.kind,
         }, request.operator!.id);
-        reply.send(result.rows[0]);
+        reply.send(agent);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         if (message.includes("unique")) {
@@ -426,6 +449,9 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Agent not found", 404));
         return;
       }
+      if (parsed.disabled !== undefined) {
+        await setRunnerEnabled(config, id, !parsed.disabled);
+      }
       await auditLog(pool, "operator", "agent_update", id, {
         name,
         disabled,
@@ -444,6 +470,7 @@ export function registerRoutes(
         reply.code(404).send(problem("not_found", "Agent not found", 404));
         return;
       }
+      await removeRunnerConfig(config, id);
       await auditLog(pool, "operator", "agent_delete", id, {}, request.operator!.id);
       reply.send({ ok: true });
     },

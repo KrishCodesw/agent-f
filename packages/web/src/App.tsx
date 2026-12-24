@@ -984,8 +984,7 @@ function AdminPage({ agents, csrfToken, onChanged }: {
 }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState("opencode");
-  const [lane, setLane] = useState("A");
-  const [host, setHost] = useState("");
+  const [host, setHost] = useState("local");
   const [notice, setNotice] = useState("");
   const [credentialModal, setCredentialModal] = useState<{ id: string; token: string } | null>(null);
   const [credentials, setCredentials] = useState<Record<string, Credential[]>>({});
@@ -1050,14 +1049,14 @@ function AdminPage({ agents, csrfToken, onChanged }: {
     setBusy(true);
     setNotice("");
     try {
+      const lane = kind === "claude_code" ? "A" : kind === "opencode" ? "B" : "C";
       await api("/agents", {
         method: "POST",
         headers: { "X-CSRF-Token": csrfToken },
-        body: JSON.stringify({ name, kind, lane, host_label: host }),
+        body: JSON.stringify({ name, kind, lane, host_label: host.trim() || "local" }),
       });
       setName("");
-      setHost("");
-      setNotice("Agent created.");
+      setNotice(kind === "mcp_generic" ? "Agent created." : "Agent created and starting.");
       await onChanged();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Unable to create agent");
@@ -1211,10 +1210,9 @@ function AdminPage({ agents, csrfToken, onChanged }: {
         <section className="admin-section create-agent-section">
           <div className="admin-section-heading"><div><span className="eyebrow">NEW RECORD</span><h2>Add agent</h2></div></div>
           <form className="admin-form" onSubmit={(event) => void createAgent(event)}>
-            <label>Name<input required value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <div className="form-pair"><label>Kind<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="claude_code">Claude Code</option><option value="opencode">OpenCode</option><option value="mcp_generic">MCP generic</option></select></label><label>Lane<select value={lane} onChange={(event) => setLane(event.target.value)}><option>A</option><option>B</option><option>C</option></select></label></div>
-            <label>Host label<input required value={host} onChange={(event) => setHost(event.target.value)} /></label>
-            <button className="primary-button" disabled={busy || !name.trim() || !host.trim()}>Create agent <Check size={15} /></button>
+            <label>Name<input required placeholder="My coding agent" value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <div className="form-pair"><label>Kind<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="opencode">OpenCode</option><option value="claude_code">Claude Code</option><option value="mcp_generic">MCP generic</option></select></label><label>Host label<input value={host} onChange={(event) => setHost(event.target.value)} /></label></div>
+            <button className="primary-button" disabled={busy || !name.trim()}>Create agent <Check size={15} /></button>
           </form>
         </section>
       </div>}

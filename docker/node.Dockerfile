@@ -8,6 +8,7 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web/package.json packages/web/package.json
 COPY packages/connector/package.json packages/connector/package.json
 COPY packages/voice-gateway/package.json packages/voice-gateway/package.json
+COPY packages/cli/package.json packages/cli/package.json
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
@@ -21,18 +22,29 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web/package.json packages/web/package.json
 COPY packages/connector/package.json packages/connector/package.json
 COPY packages/voice-gateway/package.json packages/voice-gateway/package.json
+COPY packages/cli/package.json packages/cli/package.json
 RUN pnpm install --prod --frozen-lockfile
 
 # Keep Corepack, pnpm, lockfiles, and build tools out of the runtime image.
 FROM node:24-trixie-slim AS runtime
+ARG EXTRA_NPM=""
+ARG VERSION="dev"
 ENV NODE_ENV=production
 WORKDIR /app
+LABEL org.opencontainers.image.title="agent-hub" \
+      org.opencontainers.image.source="https://github.com/KrishCodesw/agent-f" \
+      org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
+      org.opencontainers.image.version=$VERSION
+# Optional CLI for the runner image (opencode-ai). Left empty for other images.
+RUN if [ -n "$EXTRA_NPM" ]; then npm install -g --no-fund --no-audit "$EXTRA_NPM" && npm cache clean --force; fi
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY packages/hub/package.json packages/hub/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/web/package.json packages/web/package.json
 COPY packages/connector/package.json packages/connector/package.json
 COPY packages/voice-gateway/package.json packages/voice-gateway/package.json
+COPY packages/cli/package.json packages/cli/package.json
+COPY LICENSE /app/LICENSE
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/packages/hub/migrations ./dist/packages/hub/migrations
 EXPOSE 8080 9100
