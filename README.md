@@ -105,9 +105,45 @@ agent-hub/
 
 - Node.js 24 (see `engines` in `package.json`)
 - pnpm 10.12.1
-- PostgreSQL 16 (local development) or Docker Engine 27+ with Compose plugin (production)
+- Docker Engine 27+ with Compose plugin (production)
+- Docker Desktop (one-command local install)
+- PostgreSQL 16 (local development without Docker)
 
-### Option 1: Local development without Docker
+### Option 1: One-command local install (Docker Desktop)
+
+Requires Node.js 24 and Docker Desktop. This mode is for one person on one
+machine. It uses password-only login on a loopback address.
+
+```bash
+npx @krishthecodesw/agent-hub start
+```
+
+The CLI generates and saves secrets in `~/.agent-hub/.env`, starts the stack,
+opens the dashboard, and prints the local admin email and password. The login
+uses `http://localhost:8080`.
+
+To add an agent, sign in, open Agents, select OpenCode or Claude Code, and
+click Add. The hub writes a runner config and token, and the runner starts the
+agent. Connect an OpenCode agent, then start a task and send a text message.
+Voice uses the local LiveKit, STT, and TTS services.
+
+```bash
+npx @krishthecodesw/agent-hub status
+npx @krishthecodesw/agent-hub logs
+npx @krishthecodesw/agent-hub credentials
+npx @krishthecodesw/agent-hub reset-password
+npx @krishthecodesw/agent-hub upgrade
+npx @krishthecodesw/agent-hub stop
+```
+
+From a repository checkout, use `node packages/cli/dist/main.js start --build`
+after `corepack pnpm --filter @krishthecodesw/agent-hub build`.
+
+Local mode sets `AUTH_MODE=local`. It refuses to start when `HUB_HOST` is not a
+loopback host. Do not expose a local stack to a network. Use production mode
+with TOTP for shared or public deployments.
+
+### Option 2: Local development without Docker
 
 Docker is deferred. The database runs on your machine.
 
@@ -142,7 +178,7 @@ bash scripts/db reset-test  # drop everything in the test database
 
 See `docs/LOCAL.md` for the full local development guide.
 
-### Option 2: Production with Docker Compose
+### Option 3: Production with Docker Compose
 
 ```bash
 # 1. Copy the environment template
