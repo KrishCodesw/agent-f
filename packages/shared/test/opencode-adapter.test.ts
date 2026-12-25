@@ -72,6 +72,20 @@ describe("OpenCodeAdapter mapping (contract)", () => {
     validate(events);
   });
 
+  it("maps session.execution.succeeded to task.finished succeeded", () => {
+    const event = {
+      type: "session.execution.succeeded",
+      id: "evt_00000000000000001",
+      created: 1734000000000,
+      data: { sessionID: "s_f47ac10b-58cc-4372-a567-0e02b2c3d502" },
+    } as OpenCodeEvent;
+    const events = mapOpenCodeEvent(AGENT_ID, TASK_ID, event);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.type).toBe("task.finished");
+    expect(events[0]!.payload).toMatchObject({ outcome: "succeeded", costUsd: 0, durationMs: 0 });
+    validate(events);
+  });
+
   it("maps a failed execution to task.finished with outcome failed", async () => {
     const events = mappedEvents(await loadFixture("failure"));
     expect(events).toHaveLength(1);

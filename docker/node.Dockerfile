@@ -35,7 +35,7 @@ LABEL org.opencontainers.image.title="agent-hub" \
       org.opencontainers.image.source="https://github.com/KrishCodesw/agent-f" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
       org.opencontainers.image.version=$VERSION
-# Optional CLI for the runner image (opencode-ai). Left empty for other images.
+# Optional CLI for the runner image. The runner pins @opencode/cli 2.4.4 (spec 10.3).
 RUN if [ -n "$EXTRA_NPM" ]; then npm install -g --no-fund --no-audit "$EXTRA_NPM" && npm cache clean --force; fi
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY packages/hub/package.json packages/hub/package.json

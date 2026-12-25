@@ -13,6 +13,7 @@ import {
   LocalAudioTrack,
   AudioStream,
   AudioFrame,
+  TrackKind,
 } from "@livekit/rtc-node";
 import WebSocket from "ws";
 import { fileURLToPath } from "node:url";
@@ -83,36 +84,37 @@ function concatInt16(parts: Int16Array[]): Int16Array {
   return out;
 }
 
-function pcmToWav(samples: Int16Array, sampleRate: number, channels: number): Uint8Array {
+export function pcmToWav(samples: Int16Array, sampleRate: number, channels: number): Uint8Array {
   const byteRate = sampleRate * channels * 2;
   const blockAlign = channels * 2;
   const header = new Uint8Array(44);
-  const view = new DataView(header.buffer);
+  const headerView = new DataView(header.buffer);
   const writeString = (offset: number, str: string) => {
     for (let i = 0; i < str.length; i++) header[offset + i] = str.charCodeAt(i);
   };
   writeString(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
+  headerView.setUint32(4, 36 + samples.length * 2, true);
   writeString(8, "WAVE");
   writeString(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, channels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, byteRate, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, 16, true);
+  headerView.setUint32(16, 16, true);
+  headerView.setUint16(20, 1, true);
+  headerView.setUint16(22, channels, true);
+  headerView.setUint32(24, sampleRate, true);
+  headerView.setUint32(28, byteRate, true);
+  headerView.setUint16(32, blockAlign, true);
+  headerView.setUint16(34, 16, true);
   writeString(36, "data");
-  view.setUint32(40, samples.length * 2, true);
+  headerView.setUint32(40, samples.length * 2, true);
   const out = new Uint8Array(header.length + samples.length * 2);
   out.set(header);
+  const outView = new DataView(out.buffer);
   for (let i = 0; i < samples.length; i++) {
-    view.setInt16(44 + i * 2, samples[i] ?? 0, true);
+    outView.setInt16(44 + i * 2, samples[i] ?? 0, true);
   }
   return out;
 }
 
-function wavToPcm(wav: Uint8Array): { data: Int16Array; sampleRate: number; channels: number } {
+export function wavToPcm(wav: Uint8Array): { data: Int16Array; sampleRate: number; channels: number } {
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
   let dataOffset = -1;
   let dataSize = 0;
@@ -124,17 +126,41 @@ function wavToPcm(wav: Uint8Array): { data: Int16Array; sampleRate: number; chan
     const size = view.getUint32(i + 4, true);
     if (id === "fmt ") {
       sampleRate = view.getUint32(i + 12, true);
-      channels = view.getUint16(i + 22, true);
+      channels = view.getUint16(i + 10, true);
     } else if (id === "data") {
       dataOffset = i + 8;
       dataSize = size;
     }
-    i += 8 + (size + 1) & ~1;
+    i += 8 + ((size + 1) & ~1);
   }
   if (dataOffset < 0) throw new Error("WAV has no data chunk");
   const samples = new Int16Array(dataSize / 2);
   for (let s = 0; s < samples.length; s++) samples[s] = view.getInt16(dataOffset + s * 2, true);
   return { data: samples, sampleRate, channels };
+}
+
+// Linear resample to 16 kHz mono so each captured frame has the real duration.
+export function toMono16k(wav: { data: Int16Array; sampleRate: number; channels: number }): Int16Array {
+  const channels = Math.max(1, wav.channels);
+  const frames = Math.floor(wav.data.length / channels);
+  const mono = new Int16Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let sum = 0;
+    for (let c = 0; c < channels; c++) sum += wav.data[f * channels + c] ?? 0;
+    mono[f] = Math.round(sum / channels);
+  }
+  if (wav.sampleRate === SAMPLE_RATE || frames === 0) return mono;
+  const outLength = Math.max(1, Math.round((frames * SAMPLE_RATE) / wav.sampleRate));
+  const out = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i++) {
+    const position = (i * wav.sampleRate) / SAMPLE_RATE;
+    const index = Math.floor(position);
+    const fraction = position - index;
+    const a = mono[Math.min(index, frames - 1)] ?? 0;
+    const b = mono[Math.min(index + 1, frames - 1)] ?? a;
+    out[i] = Math.round(a + (b - a) * fraction);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,6 +178,7 @@ export class UtteranceDetector {
   private speechStartedAt = 0;
   private silenceSince = 0;
   private speechFrameCount = 0;
+  private lastVoicedEnd = 0;
   private readonly buffer: Int16Array[] = [];
 
   constructor(private readonly callbacks: SpeechCallbacks) {}
@@ -165,6 +192,7 @@ export class UtteranceDetector {
         this.buffer.length = 0;
         this.buffer.push(frame.data);
         this.speechFrameCount = 1;
+        this.lastVoicedEnd = 1;
         this.callbacks.onSpeechStart();
       }
       return;
@@ -174,11 +202,7 @@ export class UtteranceDetector {
     if (speaking) {
       this.silenceSince = 0;
       this.speechFrameCount += 1;
-    } else if (this.silenceSince === 0) {
-      this.silenceSince = now;
-    }
-    if (speaking) {
-      this.silenceSince = 0;
+      this.lastVoicedEnd = this.buffer.length;
     } else if (this.silenceSince === 0) {
       this.silenceSince = now;
     }
@@ -191,10 +215,12 @@ export class UtteranceDetector {
   private endUtterance(now: number): void {
     const speechDurationMs = this.speechFrameCount * FRAME_MS;
     this.state = "silent";
-    const samples = concatInt16(this.buffer);
+    // Drop the trailing silence after the last voiced frame.
+    const samples = concatInt16(this.buffer.slice(0, this.lastVoicedEnd));
     this.buffer.length = 0;
     this.silenceSince = 0;
     this.speechFrameCount = 0;
+    this.lastVoicedEnd = 0;
     if (speechDurationMs >= MIN_UTTERANCE_MS && samples.length > 0) {
       this.callbacks.onUtterance(samples, now);
     }
@@ -220,7 +246,7 @@ async function stt(config: Config, wav: Uint8Array): Promise<string> {
 
 async function tts(config: Config, text: string): Promise<Uint8Array> {
   const signal = AbortSignal.timeout(SERVICE_TIMEOUT_MS);
-  // tts returns a WAV file body; fetchJson parsed JSON, so re-fetch for bytes.
+  // tts returns a WAV file body.
   const raw = await fetch(config.TTS_URL + "/v1/synthesize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -229,6 +255,19 @@ async function tts(config: Config, text: string): Promise<Uint8Array> {
   });
   if (!raw.ok) throw new Error(`tts returned ${raw.status}`);
   return new Uint8Array(await raw.arrayBuffer());
+}
+
+async function hubVoiceSessionEnd(config: Config, room: string): Promise<void> {
+  const signal = AbortSignal.timeout(SERVICE_TIMEOUT_MS);
+  await fetch(config.HUB_URL + "/internal/voice/sessions/end", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.INTERNAL_TOKEN}`,
+    },
+    body: JSON.stringify({ room }),
+    signal,
+  });
 }
 
 async function hubVoiceMessage(config: Config, agentId: string, operatorId: string, text: string): Promise<void> {
@@ -264,9 +303,11 @@ export class RoomSession {
   private track: LocalAudioTrack | null = null;
   private playing = false;
   private draining = false;
+  private playGeneration = 0;
   private readonly queue: Int16Array[] = [];
   private lastSpeechAt = 0;
   private silenceTimer: ReturnType<typeof setInterval> | null = null;
+  private hubSocket: WebSocket | null = null;
   private ended = false;
 
   constructor(
@@ -283,7 +324,11 @@ export class RoomSession {
     this.config = config;
     this.agentName = agentName;
     this.room = new Room();
-    this.room.on("trackSubscribed", (track) => this.onTrackSubscribed(track));
+    this.room.on("trackSubscribed", (track, _publication, participant) => {
+      if (participant === undefined || participant.identity === operatorId) {
+        this.onTrackSubscribed(track);
+      }
+    });
     this.room.on("participantDisconnected", (participant) => {
       if (participant.identity === operatorId) this.end();
     });
@@ -318,11 +363,10 @@ export class RoomSession {
 
   private async connectHubEvents(): Promise<void> {
     const url = new URL(this.config.HUB_URL);
-    const wsUrl = `ws://${url.hostname}:${url.port}/internal/voice/events?agentId=${encodeURIComponent(this.agentId)}`;
+    const wsProtocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${wsProtocol}//${url.host}/internal/voice/events?agentId=${encodeURIComponent(this.agentId)}`;
     const ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${this.config.INTERNAL_TOKEN}` } });
-    ws.on("open", () => {
-      void this.speak(`Sent to ${this.agentName}`);
-    });
+    this.hubSocket = ws;
     ws.on("message", (data) => {
       let event: unknown;
       try {
@@ -343,15 +387,21 @@ export class RoomSession {
         void this.speak(`Approval needed for ${tool}`);
       }
     });
+    ws.on("error", () => {
+      // The close handler reconnects; an unhandled error event would stop the process.
+    });
     ws.on("close", () => {
+      if (this.ended) return;
       // Reconnect briefly so the gateway does not miss approvals mid-call.
-      setTimeout(() => void this.connectHubEvents(), 2_000);
+      setTimeout(() => {
+        if (!this.ended) void this.connectHubEvents();
+      }, 2_000);
     });
   }
 
   private onTrackSubscribed(track: import("@livekit/rtc-node").RemoteTrack): void {
-    // Only the operator microphone is transcribed.
-    if (String(track.kind ?? "") !== "audio") return;
+    // Only audio tracks are transcribed.
+    if (track.kind !== TrackKind.KIND_AUDIO) return;
     const stream = new AudioStream(track as unknown as import("@livekit/rtc-node").Track, SAMPLE_RATE, CHANNELS);
     const detector = new UtteranceDetector({
       onSpeechStart: () => {
@@ -363,10 +413,14 @@ export class RoomSession {
     });
     const reader = stream.getReader();
     const loop = async (): Promise<void> => {
-      const result = await reader.read();
-      if (result.done) return;
-      detector.feed(result.value, Date.now());
-      void loop();
+      try {
+        const result = await reader.read();
+        if (result.done) return;
+        detector.feed(result.value, Date.now());
+        void loop();
+      } catch {
+        // The track ended or the room closed.
+      }
     };
     void loop();
   }
@@ -387,42 +441,49 @@ export class RoomSession {
       // Hub unreachable: nothing more to do for this turn.
       return;
     }
-    voiceTurnSeconds.observe((Date.now() - endedAt) / 1000);
-    await this.speak(`Sent to ${this.agentName}`);
+    if (await this.speak(`Sent to ${this.agentName}`)) {
+      voiceTurnSeconds.observe((Date.now() - endedAt) / 1000);
+    }
   }
 
-  async speak(text: string): Promise<void> {
-    if (this.ended) return;
+  async speak(text: string): Promise<boolean> {
+    if (this.ended) return false;
     let wav: Uint8Array;
     try {
       wav = await speakText(this.config, text);
     } catch {
       await this.announceUnavailable();
-      return;
+      return false;
     }
-    this.queue.push(wavToPcm(wav).data);
+    this.queue.push(toMono16k(wavToPcm(wav)));
     if (!this.playing) this.drain();
+    return true;
   }
 
   private async drain(): Promise<void> {
     if (this.draining || this.ended) return;
     this.draining = true;
     this.playing = true;
-    while (this.queue.length > 0 && !this.ended) {
+    const generation = this.playGeneration;
+    while (this.queue.length > 0 && !this.ended && generation === this.playGeneration) {
       const samples = this.queue.shift()!;
       for (let i = 0; i < samples.length; i += SAMPLES_PER_FRAME) {
-        if (this.ended) break;
+        if (this.ended || generation !== this.playGeneration) break;
         const slice = samples.subarray(i, i + SAMPLES_PER_FRAME);
         if (this.source === null) break;
-        this.source.captureFrame(new AudioFrame(slice, SAMPLE_RATE, CHANNELS, slice.length));
+        // @livekit/rtc-node reads frame.data.buffer from byte 0, so pass a copy.
+        void this.source.captureFrame(new AudioFrame(new Int16Array(slice), SAMPLE_RATE, CHANNELS, slice.length));
         await new Promise((resolve) => setTimeout(resolve, FRAME_MS));
       }
     }
-    this.playing = false;
-    this.draining = false;
+    if (generation === this.playGeneration) {
+      this.playing = false;
+      this.draining = false;
+    }
   }
 
   stopPlayback(): void {
+    this.playGeneration += 1;
     this.playing = false;
     this.queue.length = 0;
     this.draining = false;
@@ -450,10 +511,18 @@ export class RoomSession {
     this.ended = true;
     if (this.silenceTimer) clearInterval(this.silenceTimer);
     try {
+      this.hubSocket?.close();
+    } catch {
+      // best effort
+    }
+    try {
       this.room.disconnect();
     } catch {
       // best effort
     }
+    void hubVoiceSessionEnd(this.config, this.roomName).catch(() => {
+      // Hub unreachable; the session ends on its own after the silence limit.
+    });
     this.onEnded(this);
   }
 }

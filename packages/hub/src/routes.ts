@@ -931,8 +931,8 @@ export function registerRoutes(
         return;
       }
       const operatorId = request.operator!.id;
-      const agent = await pool.query<{ id: string; state: string; disabled_at: Date | null }>(
-        "SELECT id, state, disabled_at FROM agents WHERE id = $1",
+      const agent = await pool.query<{ id: string; name: string; state: string; disabled_at: Date | null }>(
+        "SELECT id, name, state, disabled_at FROM agents WHERE id = $1",
         [parsed.data],
       );
       const row = agent.rows[0];
@@ -942,6 +942,10 @@ export function registerRoutes(
       }
       if (row.disabled_at !== null) {
         reply.code(409).send(problem("agent_disabled", "Agent is disabled", 409));
+        return;
+      }
+      if (row.state === "offline") {
+        reply.code(409).send(problem("agent_offline", "Agent is offline", 409));
         return;
       }
       // Spec 13.3 rule 3: one active call per operator and per agent.
@@ -977,11 +981,12 @@ export function registerRoutes(
       // Spec 13 step 3: tell the gateway to join the room.
       if (config.VOICE_GATEWAY_URL) {
         try {
-          await fetch(`${config.VOICE_GATEWAY_URL}/rooms`, {
+          const response = await fetch(`${config.VOICE_GATEWAY_URL}/rooms`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ room: roomName, agentId: parsed.data, operatorId }),
+            body: JSON.stringify({ room: roomName, agentId: parsed.data, operatorId, agentName: row.name }),
           });
+          if (!response.ok) throw new Error(`voice gateway returned ${response.status}`);
         } catch (error) {
           await pool.query("UPDATE voice_sessions SET ended_at = now() WHERE id = $1", [sessionId]);
           request.log.error({ err: error }, "Voice gateway unreachable");
@@ -1173,6 +1178,24 @@ export function registerVoiceInternalRoutes(
         });
         reply.code(504).send(problem("command_timeout", "Command result not received in time", 504));
       }
+    },
+  );
+
+  // Spec 13.2 step 11: the gateway tells the hub when the call has ended.
+  server.post<{ Body: { room?: unknown } }>(
+    "/internal/voice/sessions/end",
+    { preHandler: [requireInternalToken(internalToken)] },
+    async (request, reply) => {
+      const parsed = z.object({ room: z.string().min(1) }).safeParse(request.body);
+      if (!parsed.success) {
+        reply.code(400).send(problem("invalid_request", "room is required", 400));
+        return;
+      }
+      await pool.query(
+        "UPDATE voice_sessions SET ended_at = now() WHERE room_name = $1 AND ended_at IS NULL",
+        [parsed.data.room],
+      );
+      reply.send({ ok: true });
     },
   );
 

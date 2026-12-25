@@ -40,7 +40,9 @@ export class PresenceTracker {
     const leases = this.connections.get(agentId) ?? new Set<symbol>();
     leases.add(id);
     this.connections.set(agentId, leases);
-    if (agent.lane === "C" && agent.state === "offline") {
+    // Spec 11.3: an open connection makes the agent online again, so a
+    // reconnect after the hub restarted moves it from offline to idle.
+    if (agent.state === "offline") {
       await this.pool.query("UPDATE agents SET state = 'idle', last_seen_at = now() WHERE id = $1", [agentId]);
       this.metrics.agents.dec({ state: "offline" });
       this.metrics.agents.inc({ state: "idle" });

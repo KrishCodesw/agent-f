@@ -40,6 +40,7 @@ describe("runner config files", () => {
     const yaml = await readFile(yamlPath, "utf8");
     expect(yaml).toContain(`agentId: "${agent.id}"`);
     expect(yaml).toContain('kind: "opencode"');
+    expect(yaml).toContain('model: "opencode/deepseek-v4.1-flash-free"');
     expect(yaml).toContain(`tokenFile: ${JSON.stringify(tokenPath)}`);
     expect(yaml).toContain(`workspace: ${JSON.stringify(join(dir, "workspaces", `my-agent-${agent.id.slice(0, 8)}`))}`);
     expect(yaml).toContain(`outbox: ${JSON.stringify(join(dir, "state", `${agent.id}.outbox.jsonl`).replaceAll("\\", "/"))}`);

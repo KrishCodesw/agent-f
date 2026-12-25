@@ -38,7 +38,7 @@ async function writeSecret(path: string, content: string): Promise<void> {
 
 export function renderRunnerYaml(config: HubConfig, agent: RunnerAgent, workspace: string, tokenFile: string): string {
   const name = `${slugify(agent.name)}-${agent.id.slice(0, 8)}`;
-  const model = agent.kind === "claude_code" ? "claude-sonnet-4-5" : "nemotron-3.5-lightning-free";
+  const model = agent.kind === "claude_code" ? "claude-sonnet-4-5" : "opencode/deepseek-v4.1-flash-free";
   const outbox = join(config.RUNNER_STATE_DIR, `${agent.id}.outbox.jsonl`).replaceAll("\\", "/");
   const lines = [
     `agentName: ${JSON.stringify(name)}`,

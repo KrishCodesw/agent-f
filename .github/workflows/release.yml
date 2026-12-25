@@ -69,7 +69,7 @@ jobs:
             build_args: ""
           - image: runner
             dockerfile: docker/node.Dockerfile
-            build_args: "EXTRA_NPM=opencode-ai"
+            build_args: "EXTRA_NPM=@opencode/cli@2.4.4"
           - image: voice-gateway
             dockerfile: docker/node.Dockerfile
             build_args: ""
@@ -146,6 +146,8 @@ jobs:
           pnpm --filter @krishthecodesw/agent-hub build
           cp LICENSE THIRD_PARTY_NOTICES.md packages/cli/
       - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish ./packages/cli --provenance --access public
 
   github-release:

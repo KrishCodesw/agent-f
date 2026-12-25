@@ -241,6 +241,31 @@ describeWithDatabase("M2 event pipeline integration", () => {
     expect(state.rows[0]).toMatchObject({ last_agent_seq: "3", state: "offline" });
   });
 
+  it("brings an offline connector agent back to idle on reconnect", async () => {
+    if (!pool) throw new Error("TEST_DATABASE_URL is required");
+    const socket = new WebSocket(`${base.replace("http", "ws")}/v1/connector`, {
+      headers: { Authorization: `Bearer ${connectorToken}` },
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const readyPromise = waitForFrame<ConnectorFrame>(socket, (frame) => frame.t === "ready");
+    socket.send(JSON.stringify({
+      t: "hello",
+      connectorVersion: "test",
+      kind: "opencode",
+      capabilities: [],
+      lastAckedAgentSeq: 3,
+    }));
+    expect(await readyPromise).toMatchObject({ t: "ready", expectedAgentSeq: 4 });
+    await vi.waitFor(async () => {
+      const state = await pool!.query("SELECT state FROM agents WHERE id = $1", [connectorAgentId]);
+      expect(state.rows[0]).toEqual({ state: "idle" });
+    }, { timeout: 3_000, interval: 25 });
+    await closeSocket(socket);
+  });
+
   it("replays by global sequence and sends resync after the replay limit", async () => {
     if (!pool) throw new Error("TEST_DATABASE_URL is required");
     const currentHead = await pool.query<{ head: string }>(

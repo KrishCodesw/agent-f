@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AudioFrame } from "@livekit/rtc-node";
-import { UtteranceDetector } from "../src/main.js";
+import { UtteranceDetector, pcmToWav, toMono16k, wavToPcm } from "../src/main.js";
 
 const SAMPLE_RATE = 16_000;
 const FRAME_MS = 20;
@@ -87,5 +87,28 @@ describe("UtteranceDetector", () => {
       now += FRAME_MS;
     }
     expect(utterances).toBe(1);
+  });
+});
+
+describe("WAV helpers", () => {
+  it("round-trips 16 kHz mono PCM", () => {
+    const samples = new Int16Array(3200);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.round(Math.sin(i / 8) * 12000);
+    const parsed = wavToPcm(pcmToWav(samples, 16_000, 1));
+    expect(parsed.sampleRate).toBe(16_000);
+    expect(parsed.channels).toBe(1);
+    expect(Array.from(parsed.data)).toEqual(Array.from(samples));
+  });
+
+  it("resamples stereo TTS output to 16 kHz mono", () => {
+    const stereo = new Int16Array(88_200);
+    for (let i = 0; i < stereo.length; i += 2) {
+      stereo[i] = 1000;
+      stereo[i + 1] = 2000;
+    }
+    const mono = toMono16k({ data: stereo, sampleRate: 44_100, channels: 2 });
+    expect(mono.length).toBe(16_000);
+    expect(mono[0]).toBe(1500);
+    expect(mono[mono.length - 1]).toBe(1500);
   });
 });

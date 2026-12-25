@@ -8,6 +8,7 @@ import {
   OpenCode,
   type OpenCodeEvent,
   type PermissionAsked,
+  type SessionCreateInput,
   type SessionTextDelta,
   type SessionTextEnded,
   type SessionToolCalled,
@@ -27,8 +28,10 @@ export type { OpenCodeEvent };
 const OPENCODE_PORT_MIN = 41000;
 const OPENCODE_PORT_MAX = 41999;
 const SERVER_START_TIMEOUT_MS = 20_000;
+const STOP_GRACE_MS = 5_000; // spec 10.3 item 8
 const HEALTH_POLL_INTERVAL_MS = 500;
 const APPROVAL_TTL_MS = 600_000; // 10 minutes (spec 11.4 item 1)
+const DEFAULT_MODEL = "opencode/deepseek-v4.1-flash-free";
 
 const EVENT_TYPES = [
   "session.text.started",
@@ -39,10 +42,21 @@ const EVENT_TYPES = [
   "session.tool.failed",
   "session.idle",
   "session.execution.started",
+  "session.execution.succeeded",
   "session.execution.failed",
   "permission.asked",
   "permission.replied",
 ] as const;
+
+function parseModelRef(model: string): NonNullable<SessionCreateInput["model"]> | undefined {
+  const slash = model.indexOf("/");
+  if (slash <= 0 || slash === model.length - 1) return undefined;
+  // The SDK brands ids as strings; the runtime value is the plain pair.
+  return {
+    providerID: model.slice(0, slash),
+    id: model.slice(slash + 1),
+  } as NonNullable<SessionCreateInput["model"]>;
+}
 
 function now(): string {
   return new Date().toISOString();
@@ -178,7 +192,8 @@ export function mapOpenCodeEvent(agentId: string, taskId: string | null, event: 
       }));
       break;
     }
-    case "session.idle": {
+    case "session.idle":
+    case "session.execution.succeeded": {
       events.push(makeEvent(agentId, taskId, "task.finished", {
         outcome: "succeeded",
         summary: "",
@@ -207,11 +222,15 @@ export function mapOpenCodeEvent(agentId: string, taskId: string | null, event: 
 export class OpenCodeAdapter implements AgentAdapter {
   readonly agentId: string;
   private readonly workspace: string;
+  private readonly model: NonNullable<SessionCreateInput["model"]> | undefined;
   private approvalRequestHandler: ((request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">) | undefined;
   private readonly eventHandlers = new Array<(event: Omit<AgentEvent, "agentSeq">) => void>();
   private child: ChildProcess | undefined;
   private client: ReturnType<typeof OpenCode.make> | undefined;
   private sessionId: string | undefined;
+  private eventsStarted = false;
+  private eventStreamReady: Promise<void> | undefined;
+  private markEventStreamReady: (() => void) | undefined;
   private currentTaskId: string | null = null;
   private running = false;
   private started = false;
@@ -222,11 +241,13 @@ export class OpenCodeAdapter implements AgentAdapter {
     agentId: string,
     opts: {
       workspace: string;
+      model?: string;
       onApprovalRequest?: (request: ApprovalRequestedPayload, taskId: string | null) => Promise<"approved" | "denied">;
     },
   ) {
     this.agentId = agentId;
     this.workspace = opts.workspace;
+    this.model = parseModelRef(opts.model ?? DEFAULT_MODEL);
     this.approvalRequestHandler = opts.onApprovalRequest;
   }
 
@@ -285,19 +306,6 @@ export class OpenCodeAdapter implements AgentAdapter {
       headers: { Authorization: auth },
     });
 
-    // Configure a default free model so the serve process can produce events
-    // without requiring a provider API key.
-    try {
-      await this.client.config.update({
-        agents: {
-          "*": { model: "nemotron-3.5-lightning-free" },
-        },
-      });
-    } catch {
-      // If the model cannot be set, tasks will fail at prompt time; the error
-      // is surfaced then instead of blocking startup.
-    }
-
     this.emit(makeEvent(this.agentId, null, "agent.online", {
       version: health.version ?? "opencode-2.x",
       capabilities: ["filesystem", "bash", "mcp"],
@@ -312,18 +320,36 @@ export class OpenCodeAdapter implements AgentAdapter {
     this.running = true;
     this.currentTaskId = taskId;
 
-    // Create a session if none is open, then reuse it for subsequent tasks.
-    if (!this.sessionId) {
-      const info = await this.client.session.create({});
-      this.sessionId = info.id;
+    try {
+      // Create a session if none is open, then reuse it for subsequent tasks.
+      if (!this.sessionId) {
+        const info = await this.client.session.create(this.model ? { model: this.model } : {});
+        this.sessionId = info.id;
+      }
+
+      // Open the event stream once per session before sending the prompt so a
+      // fast reply cannot finish before the subscription is active.
+      await Promise.race([this.ensureEventStream(), delay(1_000)]);
+
+      this.emit(makeEvent(this.agentId, taskId, "task.started", { prompt }));
+
+      await this.client.session.prompt({ sessionID: this.sessionId, text: prompt });
+    } catch (error) {
+      this.running = false;
+      const message = error instanceof Error ? error.message : String(error);
+      this.emit(makeEvent(this.agentId, taskId, "error", {
+        code: "task_start_failed",
+        message,
+        retryable: false,
+      }));
+      this.emit(makeEvent(this.agentId, taskId, "task.finished", {
+        outcome: "failed",
+        summary: message,
+        costUsd: 0,
+        durationMs: 0,
+      }));
+      throw error;
     }
-
-    this.emit(makeEvent(this.agentId, taskId, "task.started", { prompt }));
-
-    await this.client.session.prompt({ sessionID: this.sessionId, text: prompt });
-
-    // Open the event stream once per session and drain it in the background.
-    void this.drainEvents();
   }
 
   async sendMessage(text: string): Promise<void> {
@@ -357,6 +383,10 @@ export class OpenCodeAdapter implements AgentAdapter {
     this.running = false;
     this.started = false;
     this.sessionId = undefined;
+    this.eventsStarted = false;
+    this.eventStreamReady = undefined;
+    this.markEventStreamReady?.();
+    this.markEventStreamReady = undefined;
     this.currentTaskId = null;
 
     const child = this.child;
@@ -369,7 +399,7 @@ export class OpenCodeAdapter implements AgentAdapter {
           if (child.exitCode !== null || child.signalCode !== null) { resolve(true); return; }
           child.once("exit", () => resolve(true));
         }),
-        delay(SERVER_START_TIMEOUT_MS).then(() => false),
+        delay(STOP_GRACE_MS).then(() => false),
       ]);
       if (!exited) {
         // Grace period elapsed: kill it hard.
@@ -392,14 +422,33 @@ export class OpenCodeAdapter implements AgentAdapter {
     }
   }
 
+  private ensureEventStream(): Promise<void> {
+    if (!this.eventsStarted) {
+      this.eventsStarted = true;
+      this.eventStreamReady = new Promise((resolve) => {
+        this.markEventStreamReady = resolve;
+      });
+      void this.drainEvents();
+    }
+    return this.eventStreamReady ?? Promise.resolve();
+  }
+
   private async drainEvents(): Promise<void> {
     if (!this.client || !this.sessionId) {
       this.running = false;
+      this.eventsStarted = false;
+      this.eventStreamReady = undefined;
+      this.markEventStreamReady?.();
+      this.markEventStreamReady = undefined;
       return;
     }
     try {
       const iter = this.client.event.subscribe({ types: EVENT_TYPES });
       for await (const event of iter) {
+        if (this.markEventStreamReady) {
+          this.markEventStreamReady();
+          this.markEventStreamReady = undefined;
+        }
         this.handleEvent(event);
       }
     } catch (error) {
@@ -410,6 +459,10 @@ export class OpenCodeAdapter implements AgentAdapter {
       }));
     } finally {
       this.running = false;
+      this.eventsStarted = false;
+      this.eventStreamReady = undefined;
+      this.markEventStreamReady?.();
+      this.markEventStreamReady = undefined;
     }
   }
 
@@ -420,7 +473,11 @@ export class OpenCodeAdapter implements AgentAdapter {
     if (event.type === "permission.asked") {
       void this.handlePermissionAsked(event as PermissionAsked);
     }
-    if (event.type === "session.idle" || event.type === "session.execution.failed") {
+    if (
+      event.type === "session.idle" ||
+      event.type === "session.execution.succeeded" ||
+      event.type === "session.execution.failed"
+    ) {
       this.running = false;
     }
   }

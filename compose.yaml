@@ -65,7 +65,7 @@ services:
       context: .
       dockerfile: docker/node.Dockerfile
       args:
-        EXTRA_NPM: opencode-ai
+        EXTRA_NPM: "@opencode/cli@2.4.4"
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]

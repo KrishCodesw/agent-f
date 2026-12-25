@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
+import WebSocket from "ws";
 import { generateSync } from "otplib";
 import type { AddressInfo } from "node:net";
 import { createHub } from "../src/server.js";
@@ -49,6 +50,7 @@ describeWithDatabase("M9 voice integration", () => {
   let hub: Awaited<ReturnType<typeof createHub>>;
   let base = "";
   let agentId = "";
+  let roomName = "";
   let operator: { cookies: string; csrf: string; operatorId: string };
   const createdEmails: string[] = [];
   const createdAgentIds: string[] = [];
@@ -95,6 +97,7 @@ describeWithDatabase("M9 voice integration", () => {
     const body = await response.json() as { token: string; roomName: string };
     expect(typeof body.token).toBe("string");
     expect(body.roomName.startsWith("voice-")).toBe(true);
+    roomName = body.roomName;
     const row = await pool!.query("SELECT ended_at FROM voice_sessions WHERE room_name = $1", [body.roomName]);
     expect(row.rows[0]?.ended_at).toBeNull();
   });
@@ -106,6 +109,23 @@ describeWithDatabase("M9 voice integration", () => {
       body: JSON.stringify({ agentId }),
     });
     expect(response.status).toBe(409);
+  });
+
+  it("ends the active session through the internal endpoint", async () => {
+    const unauthorized = await fetch(`${base}/internal/voice/sessions/end`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer wrong-token" },
+      body: JSON.stringify({ room: roomName }),
+    });
+    expect(unauthorized.status).toBe(401);
+    const response = await fetch(`${base}/internal/voice/sessions/end`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer test-internal-token" },
+      body: JSON.stringify({ room: roomName }),
+    });
+    expect(response.status).toBe(200);
+    const row = await pool!.query("SELECT ended_at FROM voice_sessions WHERE room_name = $1", [roomName]);
+    expect(row.rows[0]?.ended_at).not.toBeNull();
   });
 
   it("rejects a voice token for a disabled agent", async () => {
@@ -148,5 +168,16 @@ describeWithDatabase("M9 voice integration", () => {
       body: JSON.stringify({ agentId, operatorId: operator.operatorId, text: "hello" }),
     });
     expect(response.status).toBe(401);
+  });
+
+  it("streams internal voice events over an authenticated websocket", async () => {
+    const wsUrl = `${base.replace(/^http/, "ws")}/internal/voice/events?agentId=${agentId}`;
+    const ws = new WebSocket(wsUrl, { headers: { Authorization: "Bearer test-internal-token" } });
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.close();
   });
 });

@@ -54,7 +54,7 @@ jobs:
             args: ""
           - name: runner
             dockerfile: docker/node.Dockerfile
-            args: "--build-arg EXTRA_NPM=opencode-ai"
+            args: "--build-arg EXTRA_NPM=@opencode/cli@2.4.4"
           - name: voice-gateway
             dockerfile: docker/node.Dockerfile
             args: ""

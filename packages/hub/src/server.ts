@@ -86,8 +86,12 @@ export function createHub(config: HubConfig, options: { logStream?: NodeJS.Writa
     },
     { prefix: "/v1" },
   );
-  registerVoiceInternalRoutes(server, pool, eventPipeline, commandTracker, config.INTERNAL_TOKEN);
-  registerAlertsInternalRoutes(server, pool, alerts, config.INTERNAL_TOKEN);
+  // Register after @fastify/websocket loads so its onRoute hook marks the
+  // /internal/voice/events route as a WebSocket route.
+  server.register(async (instance) => {
+    registerVoiceInternalRoutes(instance, pool, eventPipeline, commandTracker, config.INTERNAL_TOKEN);
+    registerAlertsInternalRoutes(instance, pool, alerts, config.INTERNAL_TOKEN);
+  });
   dashboard.subscribeAlerts(alerts);
 
   server.get("/healthz", async () => ({ status: "ok" }));

@@ -63,7 +63,7 @@ async function createRunningAgent(config: AgentConfig): Promise<RunningAgent> {
   const sessionIdFile = `${config.outbox}.session`;
   const adapter: AgentAdapter =
     config.kind === "opencode"
-      ? new OpenCodeAdapter(agentId, { workspace: config.workspace })
+      ? new OpenCodeAdapter(agentId, { workspace: config.workspace, model: config.model })
       : new ClaudeCodeAdapter(agentId, {
           workspace: config.workspace,
           model: config.model,

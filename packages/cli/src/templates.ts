@@ -81,7 +81,7 @@ export function renderCompose(options: ComposeOptions): string {
     "  runner:",
     "    image: ${IMAGE_PREFIX}-runner:${IMAGE_TAG}",
   );
-  if (root) lines.push(nodeBuild(root, { EXTRA_NPM: "opencode-ai" }));
+  if (root) lines.push(nodeBuild(root, { EXTRA_NPM: "@opencode/cli@2.4.4" }));
   lines.push(
     "    restart: unless-stopped",
     "    environment:",

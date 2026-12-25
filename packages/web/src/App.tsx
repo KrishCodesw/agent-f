@@ -777,7 +777,7 @@ function VoiceCallBar({ agent, roomName, token, onEnd, voiceTranscript }: {
         <button className="voice-hangup" onClick={onEnd} title="Hang up" aria-label="Hang up"><X size={14} /></button>
       </div>
       {error && <div className="voice-error">{error}</div>}
-      {!error && connected && (
+      {connected && (
         <div className="voice-transcript">
           <span className="voice-label">Agent reply</span>
           <p className="voice-text">{voiceTranscript || "Listening…"}</p>

@@ -7,6 +7,7 @@ LABEL org.opencontainers.image.title="agent-hub-stt" \
 WORKDIR /app
 RUN pip install --no-cache-dir faster-whisper fastapi uvicorn python-multipart
 COPY services/stt/main.py .
+COPY services/stt/warmup.wav .
 COPY LICENSE /app/LICENSE
 COPY THIRD_PARTY_NOTICES.md /app/THIRD_PARTY_NOTICES.md
 ENV WHISPER_MODEL=small.en HF_HOME=/models
