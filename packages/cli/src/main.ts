@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { renderCaddyfile, renderCompose, renderLivekitConfig } from "./templates.js";
 
-export const DEFAULT_IMAGE_PREFIX = "ghcr.io/krishthecodesw/agent-hub";
+export const DEFAULT_IMAGE_PREFIX = "ghcr.io/krishcodesw/agent-hub";
 export const DEFAULT_PORT = 8080;
 
 export function parseEnvFile(text: string): Record<string, string> {

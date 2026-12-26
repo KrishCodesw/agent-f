@@ -115,7 +115,7 @@ Requires Node.js 24 and Docker Desktop. This mode is for one person on one
 machine. It uses password-only login on a loopback address.
 
 ```bash
-npx @krishthecodesw/agent-hub start
+npx @krishcodesw7/agent-hub start
 ```
 
 The CLI generates and saves secrets in `~/.agent-hub/.env`, starts the stack,
@@ -128,16 +128,16 @@ agent. Connect an OpenCode agent, then start a task and send a text message.
 Voice uses the local LiveKit, STT, and TTS services.
 
 ```bash
-npx @krishthecodesw/agent-hub status
-npx @krishthecodesw/agent-hub logs
-npx @krishthecodesw/agent-hub credentials
-npx @krishthecodesw/agent-hub reset-password
-npx @krishthecodesw/agent-hub upgrade
-npx @krishthecodesw/agent-hub stop
+npx @krishcodesw7/agent-hub status
+npx @krishcodesw7/agent-hub logs
+npx @krishcodesw7/agent-hub credentials
+npx @krishcodesw7/agent-hub reset-password
+npx @krishcodesw7/agent-hub upgrade
+npx @krishcodesw7/agent-hub stop
 ```
 
 From a repository checkout, use `node packages/cli/dist/main.js start --build`
-after `corepack pnpm --filter @krishthecodesw/agent-hub build`.
+after `corepack pnpm --filter @krishcodesw7/agent-hub build`.
 
 Local mode sets `AUTH_MODE=local`. It refuses to start when `HUB_HOST` is not a
 loopback host. Do not expose a local stack to a network. Use production mode

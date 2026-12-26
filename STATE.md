@@ -11,7 +11,7 @@ Keep this file under 60 lines. Replace old progress notes instead of appending.
 ## Current
 Local onboarding work is in progress on top of M10.
 - Local Auth mode (`AUTH_MODE=local`, loopback-only, password-only) is implemented and tested (`18f6321`).
-- CLI package `@krishthecodesw/agent-hub` 0.1.0 implements start/stop/status/logs/credentials/reset-password/upgrade/reset/doctor and generates local compose/Caddy/LiveKit files.
+- CLI package `@krishcodesw7/agent-hub` 0.1.0 implements start/stop/status/logs/credentials/reset-password/upgrade/reset/doctor and generates local compose/Caddy/LiveKit files.
 - Hub writes runner YAML/token files for UI-created agents; connector runner polls its config directory and starts/stops agents.
 - Compliance/publishing files exist: SECURITY, CONTRIBUTING (DCO), CLA, CHANGELOG, generated THIRD_PARTY_NOTICES, image licenses/labels, release workflow (GHCR multi-arch, SBOM, provenance, cosign, Trivy, npm trusted publish).
 - Local PostgreSQL works. `scripts/verify` passes (typecheck, lint, test, build).
@@ -38,5 +38,5 @@ Local onboarding work is in progress on top of M10.
 
 ## Decisions
 - Docker Desktop is required for the one-command local flow; local PostgreSQL remains for development and tests.
-- Package `@krishthecodesw/agent-hub`; GHCR images `ghcr.io/krishthecodesw/agent-hub-*`; first release `0.1.x` to validate install/upgrade, `1.0.0` after 17.2 acceptance.
+- Package `@krishcodesw7/agent-hub`; GHCR images `ghcr.io/krishcodesw/agent-hub-*`; first release `0.1.x` to validate install/upgrade, `1.0.0` after 17.2 acceptance.
 - License stays MITNC-1.0 with notices, DCO, and CLA.

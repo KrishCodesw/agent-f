@@ -11,7 +11,7 @@ Pre-release for install and upgrade validation before 1.0.0.
 
 ### Added
 
-- `@krishthecodesw/agent-hub` CLI with one-command local start, stop, status,
+- `@krishcodesw7/agent-hub` CLI with one-command local start, stop, status,
   logs, credentials, password reset, upgrade, reset, and doctor commands.
 - Local Docker Compose profile with password-only loopback auth, a generated
   admin password, UI-managed OpenCode/Claude agents, LiveKit, voice gateway,
