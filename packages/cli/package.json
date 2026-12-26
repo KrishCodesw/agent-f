@@ -4,6 +4,11 @@
   "description": "Agent Hub local runner: one command starts the dashboard, agents and voice stack.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/KrishCodesw/agent-f.git",
+    "directory": "packages/cli"
+  },
   "bin": {
     "agent-hub": "dist/main.js"
   },
