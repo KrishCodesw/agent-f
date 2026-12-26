@@ -5,6 +5,7 @@ LABEL org.opencontainers.image.title="agent-hub-tts" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
       org.opencontainers.image.version=$VERSION
 WORKDIR /app
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir piper-tts fastapi uvicorn
 ADD https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx /models/
 ADD https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json /models/

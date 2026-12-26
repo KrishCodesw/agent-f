@@ -5,6 +5,7 @@ LABEL org.opencontainers.image.title="agent-hub-stt" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
       org.opencontainers.image.version=$VERSION
 WORKDIR /app
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir faster-whisper fastapi uvicorn python-multipart
 COPY services/stt/main.py .
 COPY services/stt/warmup.wav .

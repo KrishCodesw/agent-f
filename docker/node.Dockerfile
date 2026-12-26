@@ -35,8 +35,16 @@ LABEL org.opencontainers.image.title="agent-hub" \
       org.opencontainers.image.source="https://github.com/KrishCodesw/agent-f" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
       org.opencontainers.image.version=$VERSION
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 # Optional CLI for the runner image. The runner pins @opencode/cli 2.4.4 (spec 10.3).
-RUN if [ -n "$EXTRA_NPM" ]; then npm install -g --no-fund --no-audit "$EXTRA_NPM" && npm cache clean --force; fi
+# Remove npm and corepack from runtime; they are not needed and carry bundled dependencies.
+RUN if [ -n "$EXTRA_NPM" ]; then npm install -g --no-fund --no-audit "$EXTRA_NPM" && npm cache clean --force; fi \
+    && rm -rf /usr/local/lib/node_modules/npm \
+       /usr/local/lib/node_modules/corepack \
+       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+       /usr/local/bin/pnpm /usr/local/bin/yarn /root/.npm
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY packages/hub/package.json packages/hub/package.json
 COPY packages/shared/package.json packages/shared/package.json

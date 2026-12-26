@@ -29,6 +29,7 @@ LABEL org.opencontainers.image.title="agent-hub-caddy" \
       org.opencontainers.image.source="https://github.com/KrishCodesw/agent-f" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0" \
       org.opencontainers.image.version=$VERSION
+RUN apk upgrade --no-cache
 COPY --from=caddy-build /usr/bin/caddy /usr/bin/caddy
 COPY --from=web /repo/packages/web/dist /srv/web
 COPY --from=web /repo/LICENSE /srv/LICENSE
