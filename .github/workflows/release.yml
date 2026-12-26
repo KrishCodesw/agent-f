@@ -148,7 +148,13 @@ jobs:
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish ./packages/cli --provenance --access public
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          if npm view "@krishcodesw7/agent-hub@$version" version >/dev/null 2>&1; then
+            echo "Version $version is already published; skipping."
+          else
+            npm publish ./packages/cli --provenance --access public
+          fi
 
   github-release:
     needs: [publish-images, publish-cli]

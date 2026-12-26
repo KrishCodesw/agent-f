@@ -1,5 +1,8 @@
+# Allow local legacy builds without BuildKit to use the native platform.
+ARG BUILDPLATFORM=linux/amd64
+
 # Build the application and install production dependencies in separate stages.
-FROM node:24-trixie-slim AS build
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
